@@ -48,9 +48,12 @@ public sealed class ConfigLoader
     public static ConfigLoadResult Load(string source)
     {
         ArgumentNullException.ThrowIfNull(source);
+        return Load(KdlParser.Parse(source));
+    }
 
+    public static ConfigLoadResult Load(KdlParseResult parsed)
+    {
         var loader = new ConfigLoader();
-        KdlParseResult parsed = KdlParser.Parse(source);
         loader._diagnostics.AddRange(parsed.Diagnostics);
 
         if (parsed.HasErrors)
@@ -69,9 +72,12 @@ public sealed class ConfigLoader
     /// catching it. The same code as a missing file, because the answer to both is the
     /// same: nothing was loaded, and here is why.
     /// </remarks>
-    public static ConfigLoadResult LoadFile(string path)
+    public static ConfigLoadResult LoadFile(string path) => LoadFile(path, out _);
+
+    public static ConfigLoadResult LoadFile(string path, out string source)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
+        source = string.Empty;
 
         if (!File.Exists(path))
         {
@@ -84,11 +90,9 @@ public sealed class ConfigLoader
             ]);
         }
 
-        string text;
-
         try
         {
-            text = File.ReadAllText(path);
+            source = File.ReadAllText(path);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -101,7 +105,7 @@ public sealed class ConfigLoader
             ]);
         }
 
-        return Load(text);
+        return Load(source);
     }
 
     private ShubbakConfig Build(KdlDocument document)

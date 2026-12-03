@@ -229,6 +229,10 @@ internal static class Program
         CompanionWindow.RequestShutdown += s_loop.Stop;
 
         s_connection = new WmConnection();
+        var icons = new WindowIcons(s_connection, Post);
+        s_palette.Icons = icons;
+        s_connection.Unmanaged += handle => Post(() => icons.Forget(handle));
+        s_connection.Resync += () => Post(icons.Clear);
         s_connection.Signalled += OnSignal;
         s_connection.Stale += () => Post(MarkStale);
         s_connection.Reloaded += () => Post(ReloadConfig);
@@ -240,6 +244,8 @@ internal static class Program
         // the world moved while the window manager was away.
         s_connection.Connected += () => Post(() =>
         {
+            s_connectionEpoch++;
+            icons.Clear();
             if (s_palette is { } palette) Refresh(palette);
         });
 
@@ -250,6 +256,7 @@ internal static class Program
 
         RunMessageLoop();
 
+        icons.DisposeAsync().AsTask().GetAwaiter().GetResult();
         s_palette.Dispose();
         s_connection.DisposeAsync().AsTask().GetAwaiter().GetResult();
 
@@ -496,9 +503,10 @@ internal static class Program
             () =>
             {
                 RescueStrandedPalette();
+                s_palette?.UpdateIcons();
                 return s_loop.Running;
             },
-            () => 250);
+            () => s_palette is { IsOpen: true } ? 250u : uint.MaxValue);
     }
     /// <summary>
     /// Puts away a palette that is on screen and cannot be reached.
@@ -816,10 +824,8 @@ internal static class Program
     /// alone. That is what gives the first open of a session something to show.
     /// </para>
     /// <para>
-    /// The icons are fetched here, on this thread, before anything is posted. That is
-    /// the whole of the icon performance story: they come from the window manager over
-    /// the pipe, one request per window not seen before, and must never be waited for
-    /// while a frame is being painted.
+    /// Fresh rows are installed independently of pictures. The visible rows of the
+    /// resulting list drive a separate, cancellable icon read after the UI turn.
     /// </para>
     /// </remarks>
     private static void Refresh(PaletteWindow palette)
@@ -830,35 +836,31 @@ internal static class Program
         // not it was the one that started last. While one is out, a request is a note
         // to go again when it lands; the reads that would have been in between are the
         // ones whose answers were about to be superseded anyway.
-        if (Interlocked.Exchange(ref s_refreshInFlight, 1) == 1)
+        if (s_refreshInFlight)
         {
             s_refreshWanted = true;
             return;
         }
 
-        int sequence = Interlocked.Increment(ref s_refreshSequence);
+        s_refreshInFlight = true;
+        int epoch = s_connectionEpoch;
+        DalilConfig config = s_config;
+        long foreground = s_foreground;
+        int problems = s_problems.Errors + s_problems.Warnings;
+        bool every = s_everyWindow;
 
         _ = Task.Run(async () =>
         {
             try
             {
                 PaletteSources read = await s_connection!
-                    .ReadAsync(
-                        s_config.ShowUnmanaged,
-                        s_config.Macros,
-                        s_foreground,
-                        s_problems.Errors + s_problems.Warnings,
-                        s_everyWindow,
-                        PalettePrefixes.With(s_config.Prefixes))
+                    .ReadAsync(config.ShowUnmanaged, config.Macros, foreground, problems, every, PalettePrefixes.With(config.Prefixes))
                     .ConfigureAwait(false);
-
-                if (s_config.ShowIcons && read.WindowHandles is { Count: > 0 } handles)
-                    await WindowIcons.PrimeAsync(s_connection, handles).ConfigureAwait(false);
 
                 Post(() =>
                 {
-                    // Only the newest read is installed; see s_refreshSequence.
-                    if (sequence != Volatile.Read(ref s_refreshSequence)) return;
+                    if (epoch != s_connectionEpoch) return;
+                    palette.Icons?.RetryMissing();
 
                     s_sources = read with { Commands = s_frecency.Record.Applied(read.Commands, DateTimeOffset.UtcNow) };
                     s_completions = read.Completions;
@@ -870,19 +872,21 @@ internal static class Program
                     // have changed it while the query was in flight. Capturing it would
                     // replace the list they are now looking at with the one they were
                     // looking at when the request went out.
-                    if (palette.IsOpen) palette.SetEntries(read.For(palette.Mode));
+                    if (palette.IsOpen) palette.SetEntries(s_sources.For(palette.Mode));
                 });
             }
+            catch (OperationCanceledException) { } // Connection teardown.
             finally
             {
-                Volatile.Write(ref s_refreshInFlight, 0);
-
-                // The note left while this one was out.
-                if (s_refreshWanted)
+                // Both flags belong to the UI thread. A producer racing the old
+                // background test-and-clear could lose the last refresh of a burst.
+                Post(() =>
                 {
+                    s_refreshInFlight = false;
+                    if (!s_refreshWanted) return;
                     s_refreshWanted = false;
-                    Post(() => Refresh(palette));
-                }
+                    Refresh(palette);
+                });
             }
         });
     }
@@ -891,16 +895,15 @@ internal static class Program
     private static FrecencyStore s_frecency = null!;
 
     /// <summary>Whether a read is out; see <see cref="Refresh"/>.</summary>
-    private static int s_refreshInFlight;
+    private static bool s_refreshInFlight;
 
     /// <summary>Whether a read was asked for while one was out.</summary>
-    private static volatile bool s_refreshWanted;
+    private static bool s_refreshWanted;
 
     /// <summary>
-    /// Numbers each read, so a slow one that lands after a faster later one is
-    /// dropped rather than installed over it.
+    /// Rejects a result from a daemon that went away while its reply was in flight.
     /// </summary>
-    private static int s_refreshSequence;
+    private static int s_connectionEpoch;
 
     /// <summary>
     /// Tries again for the keyboard, a few times over the opening grace, and leaves
@@ -988,6 +991,8 @@ internal static class Program
     /// <summary>Shows that the window manager cannot be reached, and waits.</summary>
     private static void MarkOffline()
     {
+        s_connectionEpoch++;
+        s_palette?.Icons?.Clear();
         s_sources = PaletteSources.Offline;
         s_completions = CompletionSources.None;
 

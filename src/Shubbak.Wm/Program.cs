@@ -305,8 +305,7 @@ internal static class Program
             return 1;
         }
 
-        ConfigLoadResult result = ConfigLoader.LoadFile(path);
-        string source = File.Exists(path) ? File.ReadAllText(path) : string.Empty;
+        ConfigLoadResult result = ConfigLoader.LoadFile(path, out string source);
 
         foreach (Diagnostic diagnostic in result.Diagnostics)
             Console.Error.Write(diagnostic.Render(source, path));

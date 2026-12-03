@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using Shubbak.Core.Diagnostics;
 using Windows.Win32;
@@ -288,7 +287,11 @@ public sealed class WindowIconCache
 
     private readonly record struct Entry(long ReadAt, IconPixels? Icon);
 
-    private readonly ConcurrentDictionary<Key, Entry> _entries = new();
+    private readonly Dictionary<Key, Entry> _entries = [];
+    private readonly Lock _gate = new();
+    private long _generation;
+    private int _bytes;
+    private const int ByteBudget = 8 * 1024 * 1024;
     private readonly TimeSpan _lifetime;
     private readonly int _capacity;
 
@@ -299,7 +302,9 @@ public sealed class WindowIconCache
     }
 
     /// <summary>How many answers are held, for diagnostics.</summary>
-    public int Count => _entries.Count;
+    public int Count { get { lock (_gate) return _entries.Count; } }
+
+    public int RetainedBytes { get { lock (_gate) return _bytes; } }
 
     /// <summary>The window's icon, read now or remembered from recently.</summary>
     public IconPixels? Get(nint handle, int preferredSize)
@@ -307,8 +312,13 @@ public sealed class WindowIconCache
         var key = new Key(handle, preferredSize > 20);
         long now = Stopwatch.GetTimestamp();
 
-        if (_entries.TryGetValue(key, out Entry entry) && Stopwatch.GetElapsedTime(entry.ReadAt, now) < _lifetime)
-            return entry.Icon;
+        long generation;
+        lock (_gate)
+        {
+            if (_entries.TryGetValue(key, out Entry entry) && Stopwatch.GetElapsedTime(entry.ReadAt, now) < _lifetime)
+                return entry.Icon;
+            generation = _generation;
+        }
 
         IconPixels? icon;
 
@@ -324,8 +334,19 @@ public sealed class WindowIconCache
             icon = null;
         }
 
-        if (_entries.Count >= _capacity) _entries.Clear();
-        _entries[key] = new Entry(now, icon);
+        lock (_gate)
+        {
+            // Reading a foreign window must not hold the lock. A forget that raced
+            // that read must not leave the old pixels cached under a recycled HWND.
+            if (generation == _generation)
+            {
+                if (_entries.Remove(key, out Entry old)) _bytes -= old.Icon?.Bgra.Length ?? 0;
+                int size = icon?.Bgra.Length ?? 0;
+                if (_entries.Count >= _capacity || _bytes + size > ByteBudget) { _entries.Clear(); _bytes = 0; }
+                _entries[key] = new Entry(now, icon);
+                _bytes += size;
+            }
+        }
 
         return icon;
     }
@@ -333,7 +354,11 @@ public sealed class WindowIconCache
     /// <summary>Drops what is remembered about a window, when it is known to have gone.</summary>
     public void Forget(nint handle)
     {
-        _entries.TryRemove(new Key(handle, true), out _);
-        _entries.TryRemove(new Key(handle, false), out _);
+        lock (_gate)
+        {
+            _generation++;
+            if (_entries.Remove(new Key(handle, true), out Entry big)) _bytes -= big.Icon?.Bgra.Length ?? 0;
+            if (_entries.Remove(new Key(handle, false), out Entry small)) _bytes -= small.Icon?.Bgra.Length ?? 0;
+        }
     }
 }

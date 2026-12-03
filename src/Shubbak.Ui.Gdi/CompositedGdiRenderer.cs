@@ -241,7 +241,7 @@ public sealed unsafe class CompositedGdiRenderer : IRenderer, IImageRenderer, IS
     /// Draws a bitmap scaled to the rectangle, blended over the frame.
     /// </summary>
     /// <remarks>
-    /// Resampled by <see cref="Pixels.Scale"/> - area-averaged, so a 32-pixel icon
+    /// Resampled by <see cref="BitmapResampler"/> - area-averaged, so a 32-pixel icon
     /// drawn at 20 keeps its edges - and then composited pixel by pixel, premultiplied
     /// throughout. A pixel copy when the sizes already match, which is the case a bar
     /// meets on every repaint once its icon is the size it asked for.
@@ -256,15 +256,28 @@ public sealed unsafe class CompositedGdiRenderer : IRenderer, IImageRenderer, IS
         Rect clip = local.Intersect(SurfaceRect);
         if (clip.IsEmpty) return;
 
-        uint[] scaled = Pixels.Scale(image, local.Width, local.Height);
+        bool sameSize = image.Width == local.Width && image.Height == local.Height;
+        double scaleX = (double)image.Width / local.Width, scaleY = (double)image.Height / local.Height;
+        Span<uint> scratch = stackalloc uint[128];
 
         for (int y = clip.Top; y < clip.Bottom; y++)
         {
             uint* row = _frame.Bits + (y * _frame.Width);
-            int sourceRow = (y - local.Top) * local.Width;
-
-            for (int x = clip.Left; x < clip.Right; x++)
-                BlendPremultiplied(ref row[x], scaled[sourceRow + (x - local.Left)]);
+            int sy = y - local.Top;
+            for (int x = clip.Left; x < clip.Right;)
+            {
+                int count = Math.Min(clip.Right - x, scratch.Length);
+                int sx = x - local.Left;
+                scoped ReadOnlySpan<uint> pixels;
+                if (sameSize) pixels = image.Pixels.Slice(sy * image.Width + sx, count);
+                else
+                {
+                    BitmapResampler.ScaleRow(image, scaleX, scaleY, sx, sy, scratch[..count]);
+                    pixels = scratch[..count];
+                }
+                for (int i = 0; i < count; i++) BlendPremultiplied(ref row[x + i], pixels[i]);
+                x += count;
+            }
         }
     }
 

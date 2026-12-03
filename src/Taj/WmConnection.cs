@@ -239,11 +239,14 @@ public sealed partial class WmConnection : IAsyncDisposable
     /// </param>
     /// <param name="shareWith">Another bar in this process whose connection/state reads are shared.</param>
     public WmConnection(BarModel model, string deviceId, WmConnection? shareWith = null)
+        : this(model, deviceId, shareWith, null) { }
+
+    internal WmConnection(BarModel model, string deviceId, WmConnection? shareWith, SourceHub? sources)
     {
         _model = model ?? throw new ArgumentNullException(nameof(model));
         ArgumentException.ThrowIfNullOrEmpty(deviceId);
         _deviceId = deviceId;
-        _group = shareWith?._group ?? new Group();
+        _group = shareWith?._group ?? new Group(sources);
         _icons = _group.Icons;
         _fetching = _group.Fetching;
     }
@@ -461,14 +464,6 @@ public sealed partial class WmConnection : IAsyncDisposable
                 // objects belonging to the thread running the message loop, and this
                 // is not that thread.
                 ConfigReloaded?.Invoke();
-                break;
-
-            case IpcProtocol.SignalTopic:
-                // Only ever arrives when this connection asked for the topic. Parsed
-                // here, once per bar, and handed up as words: the hub decides which
-                // sources want them. A payload that is not a signal is nothing.
-                if (ListensForSignals && SignalReceived is { } onSignal && SignalPayload.Parse(notification.Data) is { } signal)
-                    onSignal(signal.Name, signal.Arguments);
                 break;
 
             case IpcProtocol.ShutdownTopic:

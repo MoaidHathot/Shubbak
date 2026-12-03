@@ -18,6 +18,7 @@ param(
     [switch] $IdleOnly
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'ResidentImages.ps1')
 foreach ($name in @('Probe','CurrentRoot','Baseline','Output')) { Set-Variable $name ([IO.Path]::GetFullPath((Get-Variable $name -ValueOnly))) }
 if (Test-Path $Output) { throw "Refusing to overwrite $Output" }
 New-Item -ItemType Directory -Path $Output | Out-Null
@@ -36,8 +37,7 @@ function Counters {
 }
 function Save($path,$value) { [IO.File]::WriteAllText($path,($value | ConvertTo-Json -Depth 7).Replace("`r",'')) }
 function Stop-Stack {
-    & $cli stop
-    if ($LASTEXITCODE -ne 0) { throw 'Could not stop the normal stack.' }
+    Stop-ResidentImages $dist
 }
 function Window-Signature {
     $windows = & $cli query windows | ConvertFrom-Json
@@ -48,7 +48,7 @@ function Start-Stack([string] $version) {
     Stop-Stack
     foreach ($name in $projects.Keys) {
         $from=if ($version -eq 'baseline') { Join-Path $Baseline "$name.exe" } else { Join-Path $CurrentRoot "$($projects[$name])/$name.exe" }
-        Copy-Item -LiteralPath $from -Destination (Join-Path $dist "$name.exe") -Force
+        Copy-ResidentImage $from (Join-Path $dist "$name.exe")
     }
     Start-Process -FilePath (Join-Path $dist 'shubbak-wm.exe') -WorkingDirectory $dist
     $ready=[Diagnostics.Stopwatch]::StartNew()

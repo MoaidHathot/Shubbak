@@ -24,4 +24,7 @@
     <ProjectReference Include="..\Shubbak.Core\Shubbak.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Shubbak.Ui.Gdi" />
+  </ItemGroup>
 </Project>

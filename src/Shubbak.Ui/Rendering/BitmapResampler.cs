@@ -1,6 +1,6 @@
 using Shubbak.Ui.Layout;
 
-namespace Shubbak.Ui.Gdi;
+namespace Shubbak.Ui.Rendering;
 
 /// <summary>
 /// Pixel arithmetic the two renderers share: resampling a bitmap to the size it is
@@ -14,37 +14,48 @@ namespace Shubbak.Ui.Gdi;
 /// reason to do. Premultiplied all the way through, so an icon's transparent fringe
 /// averages towards nothing rather than towards black.
 /// </remarks>
-internal static class Pixels
+public static class BitmapResampler
 {
-    /// <summary>The bitmap's pixels at another size, premultiplied <c>0xAARRGGBB</c>, top-down.</summary>
-    public static uint[] Scale(ImageBitmap image, int width, int height)
+    /// <summary>Keeps already correctly sized pixels; otherwise resamples once for repeated draws.</summary>
+    public static ImageBitmap Resize(ImageBitmap image, int width, int height)
     {
         ArgumentNullException.ThrowIfNull(image);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
+        if (image.Width == width && image.Height == height) return image;
+        var pixels = GC.AllocateUninitializedArray<uint>(checked(width * height));
+        Scale(image, width, height, pixels);
+        return new ImageBitmap(width, height, pixels);
+    }
 
+    /// <summary>The bitmap's pixels at another size, premultiplied <c>0xAARRGGBB</c>, top-down.</summary>
+    public static void Scale(ImageBitmap image, int width, int height, Span<uint> result)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
+        if ((long)width * height > result.Length) throw new ArgumentException("The destination is too small.", nameof(result));
         ReadOnlySpan<uint> source = image.Pixels;
 
-        if (width == image.Width && height == image.Height) return source.ToArray();
-
-        var result = new uint[width * height];
+        if (width == image.Width && height == image.Height) { source.CopyTo(result); return; }
 
         double scaleX = (double)image.Width / width;
         double scaleY = (double)image.Height / height;
 
         for (int y = 0; y < height; y++)
         {
-            double sy0 = y * scaleY;
-            double sy1 = sy0 + scaleY;
-
-            for (int x = 0; x < width; x++)
-            {
-                double sx0 = x * scaleX;
-                result[(y * width) + x] = Average(source, image.Width, image.Height, sx0, sy0, sx0 + scaleX, sy1);
-            }
+            ScaleRow(image, scaleX, scaleY, 0, y, result.Slice(y * width, width));
         }
+    }
 
-        return result;
+    internal static void ScaleRow(ImageBitmap image, double scaleX, double scaleY, int left, int y, Span<uint> row)
+    {
+        double sy0 = y * scaleY;
+        for (int i = 0; i < row.Length; i++)
+        {
+            double sx0 = (left + i) * scaleX;
+            row[i] = Average(image.Pixels, image.Width, image.Height, sx0, sy0, sx0 + scaleX, sy0 + scaleY);
+        }
     }
 
     /// <summary>The area-weighted mean of the source over a box in source coordinates.</summary>
@@ -88,7 +99,7 @@ internal static class Pixels
     }
 
     /// <summary>Four channels as one premultiplied <c>0xAARRGGBB</c> pixel, each clamped.</summary>
-    public static uint Pack(int r, int g, int b, int a) =>
+    private static uint Pack(int r, int g, int b, int a) =>
         ((uint)Math.Clamp(a, 0, 255) << 24) |
         ((uint)Math.Clamp(r, 0, 255) << 16) |
         ((uint)Math.Clamp(g, 0, 255) << 8) |

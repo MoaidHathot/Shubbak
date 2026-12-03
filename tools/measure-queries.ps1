@@ -11,7 +11,7 @@ param(
     [switch] $LegacyPrevious,
     [ValidateRange(1, 10)] [int] $Rounds = 4,
     [ValidateRange(1, 100000)] [int] $Operations = 200,
-    [string[]] $Kinds = @('bar', 'palette')
+    [ValidateSet('bar','palette','palette-all')] [string[]] $Kinds = @('bar', 'palette')
 )
 $ErrorActionPreference = 'Stop'
 foreach ($name in @('Probe','Current','Previous','Output')) { Set-Variable $name ([IO.Path]::GetFullPath((Get-Variable $name -ValueOnly))) }
@@ -70,7 +70,7 @@ try {
                     # The older consolidation experiment intentionally did different
                     # work. Runtime comparisons must ask both daemons the same query.
                     $legacy = $LegacyPrevious -and $version -eq 'previous'
-                    $query = if ($kind -eq 'bar') { if ($legacy) {'state'} else {'bar-state'} } else { if ($legacy) {'legacy-palette'} else {'palette'} }
+                    $query = if ($kind -eq 'bar') { if ($legacy) {'state'} else {'bar-state'} } elseif ($kind -eq 'palette-all') { 'palette-all' } elseif ($legacy) { 'legacy-palette' } else { 'palette' }
                     $before = Counters
                     $text = & $Probe perf --kind query --query $query --instance $instance --target-pid $daemon.Id --operations $Operations
                     if ($LASTEXITCODE -ne 0) { throw "Query probe failed: $text" }

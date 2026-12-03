@@ -248,11 +248,9 @@ public sealed class GdiRenderer : IRenderer, IImageRenderer
 
         if (!EnsureScratch(local.Width, local.Height)) return;
 
-        uint[] scaled = Pixels.Scale(image, local.Width, local.Height);
-        scaled.AsSpan().CopyTo(new Span<uint>(_scratchBits, scaled.Length));
-
-        // The batch has to reach the section before it is read as a source.
+        // Finish any preceding GDI read of this DIB before overwriting its bits.
         PInvoke.GdiFlush();
+        BitmapResampler.Scale(image, local.Width, local.Height, new Span<uint>(_scratchBits, checked(local.Width * local.Height)));
 
         var blend = new BLENDFUNCTION
         {

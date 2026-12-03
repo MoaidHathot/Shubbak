@@ -94,12 +94,11 @@ public sealed record SourceSpec(
 public static class TajConfigLoader
 {
     /// <summary>Loads Taj's config, falling back to a sensible default bar.</summary>
-    public static (TajConfig Config, IReadOnlyList<Diagnostic> Diagnostics) Load(string source)
-    {
-        ArgumentNullException.ThrowIfNull(source);
+    public static (TajConfig Config, IReadOnlyList<Diagnostic> Diagnostics) Load(string source) => Load(KdlParser.Parse(source));
 
+    public static (TajConfig Config, IReadOnlyList<Diagnostic> Diagnostics) Load(KdlParseResult parsed)
+    {
         List<Diagnostic> diagnostics = [];
-        KdlParseResult parsed = KdlParser.Parse(source);
         diagnostics.AddRange(parsed.Diagnostics);
 
         KdlNode? bar = parsed.Document.Node("bar");

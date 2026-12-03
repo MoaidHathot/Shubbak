@@ -19,11 +19,6 @@ internal sealed partial class WmDaemonIpc
 {
     private readonly WmDaemon _daemon;
 
-    /// <summary>
-    /// Icons already read, so a bar switching between the same few windows all day
-    /// asks each of them once every half minute rather than once per focus change.
-    /// </summary>
-    private readonly WindowIconCache _icons = new();
     private static readonly IReadOnlyList<CommandInfo> Commands = Describe();
     private static readonly IReadOnlyList<string> LayoutNames = [.. Core.Layouts.LayoutRegistry.CanonicalNames];
     private static readonly string CommandsJson = JsonSerializer.Serialize(Commands, IpcJsonContext.Default.IReadOnlyListCommandInfo);
@@ -85,7 +80,7 @@ internal sealed partial class WmDaemonIpc
         if (!Win32Window.Exists(handle))
             return new IpcResponse(request.Id, false, null, "no such window");
 
-        if (_icons.Get(handle, size) is not { } pixels)
+        if (_daemon.Icons.Get(handle, size) is not { } pixels)
             return new IpcResponse(request.Id, false, null, "the window has no icon");
 
         var icon = new WindowIcon(raw, pixels.Width, pixels.Height, Convert.ToBase64String(pixels.Bgra), pixels.Source);
@@ -497,14 +492,14 @@ internal sealed partial class WmDaemonIpc
 
     private async Task<IpcResponse> ReadPaletteAsync(IpcRequest request, bool everyWindow)
     {
-        List<WindowCatalogue.Discovered> discovered = WindowCatalogue.Discover(everything: false);
-        List<WindowCatalogue.Discovered>? every = everyWindow ? WindowCatalogue.Discover(everything: true) : null;
+        List<WindowCatalogue.Discovered> discovered = WindowCatalogue.Discover(everything: everyWindow);
         PaletteSnapshot snapshot = await _daemon.InvokeAsync(() =>
         {
-            IReadOnlyList<WindowCandidate> windows = WindowCatalogue.Join(discovered, _daemon.Manager, _daemon.Windows);
+            List<WindowCandidate>? ordinary = everyWindow ? new() : null;
+            var windows = WindowCatalogue.Join(discovered, _daemon.Manager, _daemon.Windows, ordinary);
             return new PaletteSnapshot(
                 StateProjection.Snapshot(_daemon.Manager, _daemon.IsSuspended, _daemon.Session, _daemon.ActiveContexts, includeWindows: false),
-                windows, every is null ? [] : WindowCatalogue.Join(every, _daemon.Manager, _daemon.Windows),
+                ordinary ?? windows, everyWindow ? windows : [],
                 Commands, LayoutNames, _daemon.DescribeBindings(), _daemon.ReportContexts(), _daemon.DescribeArrangements());
         }).ConfigureAwait(false);
         // The loop only captures values. Serializing the larger palette response

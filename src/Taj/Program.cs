@@ -336,7 +336,7 @@ internal static class Program
 
         var window = new BarWindow(model, deviceId, config.DpiScaling);
         window.ClockSettingsChanged += () => { Interlocked.Exchange(ref s_clockRefresh, 1); Wake(); };
-        var connection = new WmConnection(model, deviceId, s_bars.FirstOrDefault()?.Connection);
+        var connection = new WmConnection(model, deviceId, s_bars.FirstOrDefault()?.Connection, s_sources);
 
         var bar = new Bar
         {
@@ -375,10 +375,6 @@ internal static class Program
         };
 
         connection.ConfigReloaded += RequestReloadIfSaved;
-
-        // Every bar's connection hears every signal; the hub is one, and its sources
-        // drop a value equal to the last, so the second bar's copy costs a lookup.
-        connection.SignalReceived += s_sources.Signal;
 
         // The window manager going away takes the bar with it. Signalled rather
         // than acted on, for the same reason a reload is: this runs on the

@@ -157,9 +157,11 @@ public sealed class WindowIconReaderTests
             Assert.NotNull(first);
             Assert.Same(first, second);
             Assert.Equal(1, cache.Count);
+            Assert.Equal(first.Bgra.Length, cache.RetainedBytes);
 
             cache.Forget(window.Handle);
             Assert.Equal(0, cache.Count);
+            Assert.Equal(0, cache.RetainedBytes);
 
             // Read again after forgetting: a fresh object, same picture.
             IconPixels? third = cache.Get(window.Handle, 32);

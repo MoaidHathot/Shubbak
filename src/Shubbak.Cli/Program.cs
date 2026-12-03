@@ -1024,8 +1024,15 @@ internal static class Program
             return 1;
         }
 
-        ConfigLoadResult result = ConfigLoader.LoadFile(path);
-        string source = File.ReadAllText(path);
+        string source;
+        try { source = File.ReadAllText(path); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"shubbak: could not read {path}: {ex.Message}");
+            return 1;
+        }
+        var parsed = Config.Kdl.KdlParser.Parse(source);
+        ConfigLoadResult result = ConfigLoader.Load(parsed);
 
         foreach (Diagnostic diagnostic in result.Diagnostics)
             Console.Error.Write(diagnostic.Render(source, path));
@@ -1034,7 +1041,7 @@ internal static class Program
         // mistyped bar setting produced no diagnostic here and no diagnostic there -
         // the only symptom was a setting that appeared to do nothing.
         (Taj.Core.TajConfig bar, IReadOnlyList<Diagnostic> barDiagnostics) =
-            Taj.Core.TajConfigLoader.Load(source);
+            Taj.Core.TajConfigLoader.Load(parsed);
 
         foreach (Diagnostic diagnostic in barDiagnostics)
             Console.Error.Write(diagnostic.Render(source, path));
@@ -1042,7 +1049,7 @@ internal static class Program
         // And the palette's, for exactly the same reason. Its section name was on the
         // allow-list and its contents were on nobody's, so `dalil { with-icons #true }`
         // was accepted in silence and did nothing for ever.
-        Dalil.Core.DalilConfigLoad paletteLoad = Dalil.Core.DalilConfigLoader.Validate(source);
+        Dalil.Core.DalilConfigLoad paletteLoad = Dalil.Core.DalilConfigLoader.Validate(parsed);
         IReadOnlyList<Diagnostic> paletteDiagnostics = paletteLoad.Diagnostics;
 
         foreach (Diagnostic diagnostic in paletteDiagnostics)
@@ -1050,7 +1057,7 @@ internal static class Program
 
         // The watcher's section, for the same reason. Warnings only; nothing in it is
         // fatal, since every setting has a default.
-        IReadOnlyList<Diagnostic> watcherDiagnostics = Ayn.Core.AynConfigLoader.Validate(source).Diagnostics;
+        IReadOnlyList<Diagnostic> watcherDiagnostics = Ayn.Core.AynConfigLoader.Validate(parsed).Diagnostics;
 
         foreach (Diagnostic diagnostic in watcherDiagnostics)
             Console.Error.Write(diagnostic.Render(source, path));

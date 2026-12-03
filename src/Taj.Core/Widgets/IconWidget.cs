@@ -131,9 +131,7 @@ public sealed class IconWidget : IWidget
         try
         {
             WindowIcon? icon = JsonSerializer.Deserialize(json, IpcJsonContext.Default.WindowIcon);
-            if (icon?.Decode() is not { } bytes) return null;
-
-            return ImageBitmap.FromBgra(icon.Width, icon.Height, bytes);
+            return icon is null ? null : ImageBitmap.FromBase64Bgra(icon.Width, icon.Height, icon.Pixels);
         }
         catch (JsonException ex)
         {

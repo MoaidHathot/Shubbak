@@ -55,6 +55,9 @@ public sealed class WmConnection : IAsyncDisposable
     /// <summary>Raised on a background thread when the window list may have changed.</summary>
     public event Action? Stale;
 
+    internal event Action<long>? Unmanaged;
+    internal event Action? Resync;
+
     /// <summary>
     /// Raised on a background thread when a connection to the window manager has been
     /// made - at startup, and again after every reconnection.
@@ -135,28 +138,32 @@ public sealed class WmConnection : IAsyncDisposable
 
         var icons = new Dictionary<long, ImageBitmap?>(handles.Count);
 
-        if (handles.Count == 0) return icons;
+        await ReadIconsAsync(handles, preferredSize, (h, icon) => icons[h] = icon, CancellationToken.None).ConfigureAwait(false);
+        return icons;
+    }
 
+    internal async Task ReadIconsAsync(IReadOnlyList<long> handles, int preferredSize, Action<long, ImageBitmap?> receive, CancellationToken token)
+    {
+        if (handles.Count == 0) return;
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(_stopping.Token, token);
         try
         {
             await using IpcClient client = new() { PipeName = PipeName };
-            await client.ConnectAsync(TimeSpan.FromSeconds(5), _stopping.Token).ConfigureAwait(false);
+            await client.ConnectAsync(TimeSpan.FromSeconds(5), lifetime.Token).ConfigureAwait(false);
 
             foreach (long handle in handles)
             {
                 IpcResponse response = await client
-                    .SendAsync(WindowIcon.Method, $"{handle} {preferredSize}", _stopping.Token)
+                    .SendAsync(WindowIcon.Method, $"{handle} {preferredSize}", lifetime.Token)
                     .ConfigureAwait(false);
 
-                icons[handle] = response.Ok && response.Data is { } json ? DecodeIcon(json) : null;
+                receive(handle, response.Ok && response.Data is { } json ? DecodeIcon(json) : null);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             Log.Warn(LogCategory.Ipc, $"could not read window icons: {ex.Message}");
         }
-
-        return icons;
     }
 
     /// <summary>A <see cref="WindowIcon"/>'s JSON as a bitmap, or null if it is not one.</summary>
@@ -166,7 +173,7 @@ public sealed class WmConnection : IAsyncDisposable
         {
             WindowIcon? icon = JsonSerializer.Deserialize(json, IpcJsonContext.Default.WindowIcon);
 
-            return icon?.Decode() is { } bytes ? ImageBitmap.FromBgra(icon.Width, icon.Height, bytes) : null;
+            return icon is null ? null : ImageBitmap.FromBase64Bgra(icon.Width, icon.Height, icon.Pixels);
         }
         catch (JsonException ex)
         {
@@ -580,6 +587,19 @@ public sealed class WmConnection : IAsyncDisposable
     {
         switch (raised.Topic)
         {
+            case IpcProtocol.ResyncTopic:
+                Resync?.Invoke();
+                Stale?.Invoke();
+                break;
+            case "window.unmanaged":
+                try
+                {
+                    if (JsonSerializer.Deserialize(raised.Data, IpcJsonContext.Default.WindowInfo) is { } removed)
+                        Unmanaged?.Invoke(removed.Handle);
+                }
+                catch (JsonException) { }
+                Stale?.Invoke();
+                break;
             case IpcProtocol.SignalTopic:
                 if (SignalPayload.Parse(raised.Data) is { } signal) Signalled?.Invoke(new SignalRaised(signal.Name, signal.Arguments));
                 break;

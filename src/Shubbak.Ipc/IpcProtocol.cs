@@ -423,7 +423,7 @@ public sealed record WindowIcon(long Handle, int Width, int Height, string Pixel
         try
         {
             byte[] bytes = Convert.FromBase64String(Pixels);
-            return bytes.Length == Width * Height * BytesPerPixel ? bytes : null;
+            return bytes.Length % BytesPerPixel == 0 && bytes.Length / BytesPerPixel == (long)Width * Height ? bytes : null;
         }
         catch (FormatException)
         {
@@ -967,7 +967,7 @@ public static class IpcProtocol
     };
 
     /// <summary>
-    /// The longest message either end will read.
+    /// The longest request the server will read, in UTF-8 bytes. Diagnostics and icon replies can be larger.
     /// </summary>
     /// <remarks>
     /// A reader that waits for a newline will wait for one that never comes, growing

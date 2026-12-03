@@ -53,6 +53,41 @@ public sealed class WmConnectionSignalTests
     private static BarModel Model() => new(TajConfigLoader.CreateDefault().Default);
 
     [Fact]
+    public async Task EachWireSampleEntersTheSharedHistoryOnceAcrossDisplayChanges()
+    {
+        string pipe = IsolatedPipe();
+        var commands = new ConcurrentQueue<string>();
+        await using var server = StartServer(pipe, commands);
+        using var hub = new SourceHub();
+        var source = new SignalSource("load");
+        var history = new HistorySource(source, 12);
+        hub.Replace([source, history]);
+        using var left = Model();
+        using var right = Model();
+        await using var first = new WmConnection(left, "left", null, hub) { PipeName = pipe };
+        await using var second = new WmConnection(right, "right", first, hub) { PipeName = pipe };
+        var barrier = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        second.SignalReceived += (name, _) => { if (name == "barrier") barrier.TrySetResult(); };
+        first.Start(true);
+        second.Start(true);
+        Assert.True(SpinWait.SpinUntil(() => second.IsConnected && server.HasSubscribers("signal"), Timeout));
+        const string Reading = """{"name":"load","arguments":["42"]}""";
+        const string Barrier = """{"name":"barrier","arguments":[]}""";
+        server.Publish("signal", Reading);
+        server.Publish("signal", Reading);
+        server.Publish("signal", Barrier);
+        await barrier.Task.WaitAsync(Timeout);
+        Assert.Equal([42d, 42d], history.Readings);
+
+        await first.DisposeAsync();
+        barrier = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        server.Publish("signal", Reading);
+        server.Publish("signal", Barrier);
+        await barrier.Task.WaitAsync(Timeout);
+        Assert.Equal([42d, 42d, 42d], history.Readings);
+    }
+
+    [Fact]
     public async Task ABarWithNoSignalSourceDoesNotSubscribeToSignals()
     {
         string pipe = IsolatedPipe();

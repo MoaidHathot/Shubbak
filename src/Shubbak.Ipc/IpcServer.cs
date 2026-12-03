@@ -438,6 +438,7 @@ public sealed class IpcServer : IAsyncDisposable
         private readonly Lock _gate = new();
 
         private bool _subscribedToAll;
+        private bool _streaming; // Accessed only by the connection loop, after an accepted handshake.
         private bool _disposed;
 
         public ClientConnection(NamedPipeServerStream pipe, IpcServer server)
@@ -587,11 +588,20 @@ public sealed class IpcServer : IAsyncDisposable
         {
             try
             {
-                using var reading = CancellationTokenSource.CreateLinkedTokenSource(token);
                 using var reader = new BoundedLineReader(_pipe, IpcProtocol.MaxMessageBytes);
                 var writer = new Utf8LineWriter(_pipe);
 
-                Task<string?> readTask = reader.ReadLineAsync(reading.Token).AsTask();
+                while (!_streaming && !token.IsCancellationRequested)
+                {
+                    var (present, frame) = await reader.ReadAsync(ParseRequest, token).ConfigureAwait(false);
+                    if (!present) return;
+                    await HandleFrameAsync(frame, writer).ConfigureAwait(false);
+                }
+                // Until the handshake nobody can enqueue for this client. An event
+                // published during the acknowledgement has already signalled _pending.
+                if (!_streaming) return;
+                using var reading = CancellationTokenSource.CreateLinkedTokenSource(token);
+                var readTask = reader.ReadAsync(ParseRequest, reading.Token).AsTask();
                 Task pendingTask = _pending.WaitAsync(reading.Token);
 
                 try
@@ -604,11 +614,11 @@ public sealed class IpcServer : IAsyncDisposable
 
                         if (completed == readTask)
                         {
-                            string? line = await readTask.ConfigureAwait(false);
-                            if (line is null) break;
+                            var (present, frame) = await readTask.ConfigureAwait(false);
+                            if (!present) break;
 
-                            await HandleLineAsync(line, writer).ConfigureAwait(false);
-                            readTask = reader.ReadLineAsync(reading.Token).AsTask();
+                            await HandleFrameAsync(frame, writer).ConfigureAwait(false);
+                            readTask = reader.ReadAsync(ParseRequest, reading.Token).AsTask();
                         }
                         else
                         {
@@ -643,36 +653,29 @@ public sealed class IpcServer : IAsyncDisposable
             }
         }
 
-        private async Task HandleLineAsync(string line, Utf8LineWriter writer)
+        private static (IpcRequest? Request, string? Error) ParseRequest(ReadOnlySpan<byte> line)
         {
-            if (line.Length == 0) return;
-
-            IpcRequest? request;
-
+            if (line.IsEmpty) return default;
             try
             {
-                request = JsonSerializer.Deserialize(line, IpcJsonContext.Default.IpcRequest);
+                IpcRequest? request = JsonSerializer.Deserialize(line, IpcJsonContext.Default.IpcRequest);
+                return (request, request is null ? "malformed request: the message is null" : null);
             }
-            catch (JsonException ex)
-            {
-                await WriteAsync(writer, new IpcResponse(0, false, null, $"malformed request: {ex.Message}"))
-                    .ConfigureAwait(false);
-                return;
-            }
+            catch (JsonException ex) { return (null, $"malformed request: {ex.Message}"); }
+        }
 
-            // The literal `null` deserialises to no request. Answered rather than
-            // ignored: a client that gets nothing back waits out its whole response
-            // timeout for a message it could have been told about at once.
-            if (request is null)
+        private async Task HandleFrameAsync((IpcRequest? Request, string? Error) frame, Utf8LineWriter writer)
+        {
+            if (frame.Request is not { } request)
             {
-                await WriteAsync(writer, new IpcResponse(0, false, null, "malformed request: the message is null"))
-                    .ConfigureAwait(false);
+                if (frame.Error is { } error) await WriteAsync(writer, new IpcResponse(0, false, null, error)).ConfigureAwait(false);
                 return;
             }
 
             if (string.Equals(request.Method, "subscribe", StringComparison.Ordinal))
             {
                 string? rejected = Subscribe(request.Payload);
+                if (rejected is null) _streaming = true;
 
                 await WriteAsync(writer, rejected is null
                     ? new IpcResponse(request.Id, true)

@@ -152,10 +152,16 @@ public sealed record Reading(
         ArgumentNullException.ThrowIfNull(store);
 
         return new Reading(
-            InUse(store.Read(DeviceKind.Camera)),
-            InUse(store.Read(DeviceKind.Microphone)),
+            ReadApps(store, DeviceKind.Camera),
+            ReadApps(store, DeviceKind.Microphone),
             microphoneMuted,
-            InUse(store.Read(DeviceKind.Screen)));
+            ReadApps(store, DeviceKind.Screen));
+    }
+
+    public static IReadOnlyList<string> ReadApps(IConsentStore store, DeviceKind device)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        return InUse(store.Read(device));
     }
 
     /// <summary>Whether a fact holds in this reading.</summary>

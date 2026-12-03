@@ -297,12 +297,11 @@ public static class AynConfigLoader
 
     public static AynConfig Load(string source) => Validate(source).Config;
 
-    public static AynConfigLoad Validate(string source)
-    {
-        ArgumentNullException.ThrowIfNull(source);
+    public static AynConfigLoad Validate(string source) => Validate(KdlParser.Parse(source));
 
+    public static AynConfigLoad Validate(KdlParseResult parsed)
+    {
         List<Diagnostic> diagnostics = [];
-        KdlParseResult parsed = KdlParser.Parse(source);
 
         if (parsed.HasErrors) return new AynConfigLoad(new AynConfig(), diagnostics, SyntaxErrors: true);
 

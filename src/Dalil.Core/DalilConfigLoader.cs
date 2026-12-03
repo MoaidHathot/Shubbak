@@ -42,7 +42,7 @@ public sealed record DalilConfigLoad(
 /// <para>
 /// Two entry points, deliberately. <see cref="Load(string)"/> is what the palette
 /// itself calls and never complains: a broken setting degrades to a working default
-/// rather than to no palette. <see cref="Validate"/> is what <c>shubbak check-config</c>
+/// rather than to no palette. <see cref="Validate(string)"/> is what <c>shubbak check-config</c>
 /// calls and reports everything, with a line, a column and a caret. Until it existed
 /// the <c>dalil</c> section was checked by nothing at all - the section name was on the
 /// allow-list and its contents were not, so a misspelt setting produced no diagnostic
@@ -90,11 +90,11 @@ public static class DalilConfigLoader
     /// <see cref="DalilConfigLoad.Usable"/> separately: a file that will not parse
     /// produces no diagnostics from this loader and must still not be applied.
     /// </remarks>
-    public static DalilConfigLoad Validate(string source)
+    public static DalilConfigLoad Validate(string source) => Validate(KdlParser.Parse(source));
+
+    public static DalilConfigLoad Validate(KdlParseResult parsed)
     {
         List<Diagnostic> diagnostics = [];
-
-        KdlParseResult parsed = KdlParser.Parse(source);
 
         // A file that does not parse is the window manager's problem to report, with
         // carets and hints. Falling back to defaults means a broken config degrades to

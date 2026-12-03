@@ -11,7 +11,7 @@ namespace Taj;
 public sealed partial class WmConnection
 {
     /// <summary>One event stream and one snapshot read shared by every display's model.</summary>
-    private sealed class Group
+    private sealed class Group(SourceHub? sources)
     {
         internal Lock Gate { get; } = new();
         internal Dictionary<long, (long ReadAt, string? Json)> Icons { get; } = [];
@@ -97,7 +97,18 @@ public sealed partial class WmConnection
             Event = (connection, notification, _) =>
             {
                 lock (Gate)
-                    foreach (WmConnection view in _views) view.HandleEvent(connection.Commands!, notification);
+                {
+                    if (notification.Topic == IpcProtocol.SignalTopic)
+                    {
+                        if (_signals && SignalPayload.Parse(notification.Data) is { } signal)
+                        {
+                            sources?.Signal(signal.Name, signal.Arguments);
+                            foreach (WmConnection view in _views)
+                                if (view.ListensForSignals) view.SignalReceived?.Invoke(signal.Name, signal.Arguments);
+                        }
+                    }
+                    else foreach (WmConnection view in _views) view.HandleEvent(connection.Commands!, notification);
+                }
                 return Task.CompletedTask;
             },
             BatchCompleted = async (connection, token) =>

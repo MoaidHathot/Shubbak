@@ -147,12 +147,9 @@ internal static class DoctorCommand
 
         path = location.Path!;
 
-        ConfigLoadResult result;
-
         try
         {
             text = File.ReadAllText(path);
-            result = ConfigLoader.Load(text);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -160,15 +157,22 @@ internal static class DoctorCommand
             return null;
         }
 
-        int errors = result.Errors.Count()
-            + Taj.Core.TajConfigLoader.Load(text).Diagnostics.Count(d => d.Severity == DiagnosticSeverity.Error)
-            + Dalil.Core.DalilConfigLoader.Validate(text).Diagnostics.Count(d => d.Severity == DiagnosticSeverity.Error)
-            + Ayn.Core.AynConfigLoader.Validate(text).Diagnostics.Count(d => d.Severity == DiagnosticSeverity.Error);
+        var parsed = Config.Kdl.KdlParser.Parse(text);
+        ConfigLoadResult result = ConfigLoader.Load(parsed);
+        int errors = 0, warnings = 0;
+        Count(result.Diagnostics);
+        Count(Taj.Core.TajConfigLoader.Load(parsed).Diagnostics);
+        Count(Dalil.Core.DalilConfigLoader.Validate(parsed).Diagnostics);
+        Count(Ayn.Core.AynConfigLoader.Validate(parsed).Diagnostics);
 
-        int warnings = result.Warnings.Count()
-            + Taj.Core.TajConfigLoader.Load(text).Diagnostics.Count(d => d.Severity == DiagnosticSeverity.Warning)
-            + Dalil.Core.DalilConfigLoader.Validate(text).Diagnostics.Count(d => d.Severity == DiagnosticSeverity.Warning)
-            + Ayn.Core.AynConfigLoader.Validate(text).Diagnostics.Count(d => d.Severity == DiagnosticSeverity.Warning);
+        void Count(IReadOnlyList<Diagnostic> diagnostics)
+        {
+            foreach (Diagnostic item in diagnostics)
+            {
+                if (item.Severity == DiagnosticSeverity.Error) errors++;
+                else if (item.Severity == DiagnosticSeverity.Warning) warnings++;
+            }
+        }
 
         if (errors > 0)
             lines.Add(new(Verdict.Fail, "config", $"{path} has {errors} error(s) (via {location.Origin})", "shubbak check-config   shows each with a caret"));

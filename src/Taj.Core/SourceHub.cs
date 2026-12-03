@@ -76,10 +76,8 @@ public sealed class SourceHub : IDisposable
     /// value. Nothing happens for a name no source listens for.
     /// </summary>
     /// <remarks>
-    /// Called once per bar per signal, since each bar's connection hears it; the
-    /// sources publish through <see cref="SourceBase.Publish"/>, which drops a value
-    /// equal to the last, so the second and third arrivals of one signal cost a lookup
-    /// and a string comparison and wake nothing.
+    /// Once per wire signal, not per display. Equal readings are distinct samples
+    /// for a history even when they do not change the displayed value.
     /// </remarks>
     public void Signal(string name, IReadOnlyList<string> arguments)
     {

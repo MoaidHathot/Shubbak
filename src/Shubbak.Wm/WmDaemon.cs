@@ -426,6 +426,7 @@ public sealed class WmDaemon : IDisposable
     /// that is why the join is marshalled here rather than done on the pipe thread.
     /// </remarks>
     internal WindowRegistry Windows => _windows;
+    internal WindowIconCache Icons { get; } = new();
 
     /// <summary>Starts the daemon and pumps messages until <see cref="Stop"/>.</summary>
     public void Run(string? configPath)
@@ -2221,6 +2222,7 @@ public sealed class WmDaemon : IDisposable
             $"- **Workspaces**: {_wm.Root.AllWorkspaces().Count()}",
             $"- **Managed windows**: {_windows.ManagedCount}",
             $"- **Ignored windows**: {_windows.ExcludedCount}",
+            $"- **Cached window icons**: {Icons.Count} entries, {Icons.RetainedBytes} pixel bytes",
             $"- **Focused**: {_wm.FocusedWindow?.Identity.Title ?? "(none)"}",
             $"- **Binding mode**: {_wm.BindingMode ?? "(default)"}",
             $"- **Paused**: {_wm.IsPaused}",
@@ -6386,8 +6388,7 @@ public sealed class WmDaemon : IDisposable
         // Stamped before it is read, never after - see ConfigStamp for the race.
         ConfigStamp stamp = ConfigStamp.Of(path);
 
-        ConfigLoadResult result = ConfigLoader.LoadFile(path);
-        string source = SourceForDiagnostics(path);
+        ConfigLoadResult result = ConfigLoader.LoadFile(path, out string source);
 
         foreach (Diagnostic diagnostic in result.Diagnostics)
             Console.Error.Write(diagnostic.Render(source, path));
@@ -6513,23 +6514,6 @@ public sealed class WmDaemon : IDisposable
         SyncConfigWatcher();
 
         return true;
-    }
-
-    /// <summary>The file's text for rendering carets, or nothing when it cannot be read.</summary>
-    /// <remarks>
-    /// The loader has already said what is wrong with an unreadable file; this only
-    /// feeds the renderer, and an exception here would turn a diagnostic into a crash.
-    /// </remarks>
-    private static string SourceForDiagnostics(string path)
-    {
-        try
-        {
-            return File.Exists(path) ? File.ReadAllText(path) : string.Empty;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return string.Empty;
-        }
     }
 
     // ---- editing the configuration on somebody's behalf --------------------------
@@ -6997,6 +6981,7 @@ public sealed class WmDaemon : IDisposable
 
         foreach (WmEvent wmEvent in result.Events)
         {
+            if (wmEvent is WindowUnmanaged removed) Icons.Forget((nint)removed.Handle);
             // Binding mode lives in two places: the state machine, which reports it,
             // and the lookup table, which enforces it.
             if (wmEvent is BindingModeChanged mode)

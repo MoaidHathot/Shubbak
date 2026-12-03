@@ -148,15 +148,9 @@ internal static class Program
     /// <summary>Everything the desk is read from, so a reading is one call wherever it is taken.</summary>
     private sealed record Sources(RegistryConsentStore Store, AudioEndpoint Endpoint, PowerWatch Power, ThemeWatch Theme)
     {
-        /// <summary>What the desk says now, from every source that is open.</summary>
-        public Reading Read() => Reading.From(Store, Endpoint.IsMuted()) with
-        {
-            SpeakerMuted = Endpoint.IsSpeakerMuted(),
-            SpeakerDeviceName = Endpoint.SpeakerName,
-            MicrophoneDeviceName = Endpoint.MicrophoneName,
-            Power = Power.IsOpen ? Power.Read() : null,
-            DarkTheme = Theme.IsOpen ? Theme.IsDark() : null,
-        };
+        public ReadingCache Readings { get; } = new(Store,
+            () => (Endpoint.IsMuted(), Endpoint.IsSpeakerMuted(), Endpoint.MicrophoneName, Endpoint.SpeakerName),
+            () => Power.IsOpen ? Power.Read() : null, () => Theme.IsOpen ? Theme.IsDark() : null);
     }
 
     private static void Run(AynConfig config, Sources sources, WmConnection connection, WaitHandle stop)
@@ -194,7 +188,7 @@ internal static class Program
         WaitHandle[] handles = Handles();
 
         store.Arm();
-        Observe(provider, values, sources.Read(), Environment.TickCount64);
+        Observe(provider, values, sources.Readings.Read(ReadingParts.All), Environment.TickCount64);
 
         // While the window manager cannot be reached and there is something to tell it,
         // try again about once a second; otherwise sleep until the registry speaks.
@@ -244,7 +238,7 @@ internal static class Program
 
                 case ReloadedIndex:
                     if (Reconfigure(provider, values, connection, sources)) handles = Handles();
-                    Observe(provider, values, sources.Read(), now);
+                    Observe(provider, values, sources.Readings.Read(ReadingParts.All), now);
                     break;
 
                 case SignalledIndex:
@@ -261,31 +255,41 @@ internal static class Program
                     if (connection.TakeAnnounceRequested()) values.Forget();
                     break;
 
-                case AudioIndex:
-                    if (AudioEndpoint.TakeDefaultDeviceChanged())
-                    {
-                        Log.Info(LogCategory.Wm, "the audio devices changed; asking the defaults again");
-                        endpoint.Resolve();
-                    }
-
-                    Observe(provider, values, sources.Read(), now);
-                    break;
-
-                case PowerIndex:
-                    Observe(provider, values, sources.Read(), now);
-                    break;
-
-                case ThemeIndex:
-                    sources.Theme.Arm();
-                    Observe(provider, values, sources.Read(), now);
-                    break;
-
                 case WaitHandle.WaitTimeout:
                     break;
 
                 default:
-                    store.Arm(woke - FirstRegistryIndex);
-                    Observe(provider, values, sources.Read(), now);
+                    // Coalesce simultaneously pending source notifications, but never
+                    // consume stop/IPC signals here. Re-arm before taking the reading.
+                    ReadingParts parts = 0;
+                    for (int i = AudioIndex; i < handles.Length; i++)
+                    {
+                        if (i != woke && !handles[i].WaitOne(0)) continue;
+                        if (i == AudioIndex)
+                        {
+                            if (AudioEndpoint.TakeDefaultDeviceChanged())
+                            {
+                                Log.Info(LogCategory.Wm, "the audio devices changed; asking the defaults again");
+                                endpoint.Resolve();
+                            }
+                            parts |= ReadingParts.Audio;
+                        }
+                        else if (i == PowerIndex) parts |= ReadingParts.Power;
+                        else if (i == ThemeIndex) { sources.Theme.Arm(); parts |= ReadingParts.Theme; }
+                        else
+                        {
+                            int index = i - FirstRegistryIndex;
+                            store.Arm(index);
+                            parts |= store.DeviceAt(index) switch
+                            {
+                                DeviceKind.Camera => ReadingParts.Camera,
+                                DeviceKind.Microphone => ReadingParts.Microphone,
+                                DeviceKind.Screen => ReadingParts.Screen,
+                                _ => throw new InvalidOperationException("Unknown consent source."),
+                            };
+                        }
+                    }
+                    Observe(provider, values, sources.Readings.Read(parts), now);
                     break;
             }
         }

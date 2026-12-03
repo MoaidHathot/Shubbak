@@ -1,3 +1,6 @@
+using System.Buffers.Binary;
+using System.Buffers.Text;
+using System.Runtime.InteropServices;
 using Shubbak.Core.Geometry;
 
 namespace Shubbak.Ui.Layout;
@@ -278,7 +281,7 @@ public sealed class ImageBitmap
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
         ArgumentNullException.ThrowIfNull(pixels);
 
-        if (pixels.Length != width * height)
+        if (pixels.LongLength != (long)width * height)
             throw new ArgumentException($"expected {width * height} pixels for {width}x{height}, got {pixels.Length}", nameof(pixels));
 
         Width = width;
@@ -293,13 +296,25 @@ public sealed class ImageBitmap
     /// <summary>The pixels, row after row.</summary>
     public ReadOnlySpan<uint> Pixels => _pixels;
 
+    /// <summary>Decodes wire pixels directly into their final storage. Validate the size before allocating.</summary>
+    public static ImageBitmap? FromBase64Bgra(int width, int height, string? encoded)
+    {
+        long count = (long)width * height;
+        if (width <= 0 || height <= 0 || count > Array.MaxLength / 4 || encoded is null ||
+            !Base64.IsValid(encoded, out int decoded) || decoded != count * 4) return null;
+        var pixels = GC.AllocateUninitializedArray<uint>((int)count);
+        if (!Base64.TryDecodeFromChars(encoded, MemoryMarshal.AsBytes(pixels.AsSpan()), out int written) || written != decoded) return null;
+        if (!BitConverter.IsLittleEndian) BinaryPrimitives.ReverseEndianness(pixels, pixels);
+        return new ImageBitmap(width, height, pixels);
+    }
+
     /// <summary>
     /// Builds one from bytes in the order they travel: blue, green, red, alpha per
     /// pixel. Null when the byte count does not match the size.
     /// </summary>
     public static ImageBitmap? FromBgra(int width, int height, ReadOnlySpan<byte> bgra)
     {
-        if (width <= 0 || height <= 0 || bgra.Length != width * height * 4) return null;
+        if (width <= 0 || height <= 0 || bgra.Length % 4 != 0 || bgra.Length / 4 != (long)width * height) return null;
 
         var pixels = new uint[width * height];
 

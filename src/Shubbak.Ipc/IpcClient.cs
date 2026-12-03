@@ -32,7 +32,7 @@ namespace Shubbak.Ipc;
 public sealed class IpcClient : IAsyncDisposable
 {
     private NamedPipeClientStream? _pipe;
-    private StreamReader? _reader;
+    private BoundedLineReader? _reader;
     private Utf8LineWriter? _writer;
     private int _nextId;
 
@@ -172,7 +172,7 @@ public sealed class IpcClient : IAsyncDisposable
 
         await _pipe.ConnectAsync((int)timeout.TotalMilliseconds, token).ConfigureAwait(false);
 
-        _reader = new StreamReader(_pipe, Encoding.UTF8, leaveOpen: true);
+        _reader = new BoundedLineReader(_pipe, Array.MaxLength, replies: true);
         _writer = new Utf8LineWriter(_pipe);
     }
 
@@ -300,25 +300,18 @@ public sealed class IpcClient : IAsyncDisposable
 
         while (true)
         {
-            string? line = await _reader!.ReadLineAsync(token).ConfigureAwait(false);
-            if (line is null) throw new IOException("The window manager closed the connection.");
-            if (line.Length == 0) continue;
-
-            // Nothing but replies arrives on a connection that has not subscribed, but
-            // a line that is not ours - a reply to a request abandoned by an earlier
-            // caller, say - is skipped rather than mistaken for ours.
-            IpcResponse? response;
-            try
-            {
-                response = JsonSerializer.Deserialize(line, IpcJsonContext.Default.IpcResponse);
-            }
-            catch (JsonException)
-            {
-                continue;
-            }
+            var (present, response) = await _reader!.ReadAsync(ParseResponse, token).ConfigureAwait(false);
+            if (!present) throw new IOException("The window manager closed the connection.");
 
             if (response is not null && response.Id == request.Id) return response;
         }
+    }
+
+    private static IpcResponse? ParseResponse(ReadOnlySpan<byte> line)
+    {
+        if (line.IsEmpty) return null;
+        try { return JsonSerializer.Deserialize(line, IpcJsonContext.Default.IpcResponse); }
+        catch (JsonException) { return null; }
     }
 
     /// <summary>Writes one request and waits for the reading loop to hand over its reply.</summary>
@@ -480,11 +473,11 @@ public sealed class IpcClient : IAsyncDisposable
         {
             while (true)
             {
-                string? line = await _reader!.ReadLineAsync().ConfigureAwait(false);
-                if (line is null) break;
-                if (line.Length == 0) continue;
-
-                Deliver(line, events);
+                var (present, frame) = await _reader!.ReadAsync(ParseSubscribed).ConfigureAwait(false);
+                if (!present) break;
+                if (frame.Event is { } notification) Enqueue(notification, events);
+                else if (frame.Response is { } response && _pending is { } pending && pending.Id == response.Id)
+                    pending.Reply.TrySetResult(response);
             }
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException or OperationCanceledException or InvalidOperationException)
@@ -505,37 +498,29 @@ public sealed class IpcClient : IAsyncDisposable
     }
 
     /// <summary>One line, to the queue if it is an event and to the waiting request if it is its reply.</summary>
-    private void Deliver(string line, Channel<IpcEvent> events)
+    private static (IpcEvent? Event, IpcResponse? Response) ParseSubscribed(ReadOnlySpan<byte> line)
     {
-        IpcEvent? notification;
-        IpcResponse? response;
-
+        if (line.IsEmpty) return default;
         try
         {
-            // An event first, because on a subscribed connection nearly every line is
-            // one. Either shape reads as the other with its fields missing - the
-            // serialiser ignores what it does not know - so the topic is the test, and
-            // then the id.
-            notification = JsonSerializer.Deserialize(line, IpcJsonContext.Default.IpcEvent);
-
-            if (notification is { Topic.Length: > 0 })
+            // Only inspect property names: deserializing a reply as an event first
+            // materializes its (sometimes very large) data string twice.
+            var reader = new Utf8JsonReader(line);
+            if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject) return default;
+            while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
             {
-                Enqueue(notification, events);
-                return;
+                if (reader.ValueTextEquals("topic"u8))
+                {
+                    if (JsonSerializer.Deserialize(line, IpcJsonContext.Default.IpcEvent) is { Topic.Length: > 0 } raised)
+                        return (raised, null);
+                    break;
+                }
+                if (!reader.Read()) return default;
+                reader.Skip();
             }
-
-            response = JsonSerializer.Deserialize(line, IpcJsonContext.Default.IpcResponse);
+            return (null, JsonSerializer.Deserialize(line, IpcJsonContext.Default.IpcResponse));
         }
-        catch (JsonException)
-        {
-            return;
-        }
-
-        // Dropped unless it is the reply the one waiting request asked for: a reply to
-        // a request that timed out has nobody to go to, and the server's answer to a
-        // line it could not read carries id zero and is nobody's.
-        if (response is not null && _pending is { } pending && pending.Id == response.Id)
-            pending.Reply.TrySetResult(response);
+        catch (JsonException) { return default; }
     }
 
     /// <summary>Queues an event for the consumer, or tells it the backlog is gone.</summary>

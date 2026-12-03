@@ -340,7 +340,7 @@ public sealed class PaletteWindow : CompanionWindow
         _scaled = Scaled(config, _scale);
         _model.Prefixes = PalettePrefixes.With(config.Prefixes);
 
-        if (!config.ShowIcons) WindowIcons.Clear();
+        if (!config.ShowIcons) Icons?.Clear();
 
         if (_open) Refreshed();
     }
@@ -1623,6 +1623,19 @@ public sealed class PaletteWindow : CompanionWindow
 
     // ---- drawing ---------------------------------------------------------------
 
+    private Func<long, ImageBitmap?>? _getIcon;
+    internal WindowIcons? Icons
+    {
+        get;
+        set { field = value; _getIcon = value is null ? null : value.Get; }
+    }
+
+    internal void UpdateIcons()
+    {
+        bool visible = _open && _config.ShowIcons;
+        if (Icons?.Update(_model, visible ? _rowsShown : 0, visible ? Layout().IconSize : 0) == true && _open) Repaint();
+    }
+
     protected override void OnPaint()
     {
         if (_renderer is null || _bounds.Width == 0) return;
@@ -1640,7 +1653,7 @@ public sealed class PaletteWindow : CompanionWindow
 
                     // A pure dictionary read. Nothing on the paint path is allowed to
                     // ask another process anything - see WindowIcons.
-                    _config.ShowIcons ? WindowIcons.Get : null,
+                    _config.ShowIcons ? _getIcon : null,
                     _config.ShowIcons ? _renderer : null,
                     OverlayIsExpanded: _overlays.Count > 0 && _overlays.Peek().Whole is { Length: > 0 }));
         }

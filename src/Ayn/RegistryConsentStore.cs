@@ -150,6 +150,8 @@ internal sealed class RegistryConsentStore : IConsentStore, IDisposable
     /// <summary>How many keys are actually being watched.</summary>
     public int Count => _watched.Count;
 
+    internal DeviceKind DeviceAt(int watchIndex) => _watched[watchIndex].Device;
+
     /// <summary>Arms every watch. Called once before the first read and after every wake.</summary>
     public void Arm()
     {

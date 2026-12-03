@@ -45,6 +45,23 @@ public sealed class WindowCatalogueTests
     }
 
     [Fact]
+    public void ExpandedAndNormalCatalogueShareDescriptionsButKeepDifferentMembershipAndOrder()
+    {
+        var wm = WithOneWorkspace();
+        var registry = new WindowRegistry();
+        var normal = Seen(5, decision: ManageDecision.Yes);
+        var hidden = Seen(3, decision: ManageDecision.No(ExclusionReason.NotVisible), concealment: "hidden");
+        var alsoNormal = Seen(2, decision: ManageDecision.Yes);
+        List<WindowCatalogue.Discovered> wide = [Seen(8, "", ManageDecision.No(ExclusionReason.NoTitle)), normal, hidden,
+            Seen(1, decision: ManageDecision.No(ExclusionReason.ToolWindow)), alsoNormal];
+        List<WindowCandidate> ordinary = [];
+        var all = WindowCatalogue.Join(wide, wm, registry, ordinary);
+        Assert.Equal([8L, 5L, 1L, 2L], all.Select(w => w.Handle));
+        Assert.Equal([5L, 2L], ordinary.Select(w => w.Handle));
+        Assert.Same(all[1], ordinary[0]);
+    }
+
+    [Fact]
     public void AnUnmanagedWindowCarriesTheReasonItWasPassedOver()
     {
         WindowManager wm = WithOneWorkspace();

@@ -106,7 +106,7 @@ internal static class WindowCatalogue
     /// currently on screen had been excluded.
     /// </remarks>
     public static IReadOnlyList<WindowCandidate> Join(
-        List<Discovered> discovered, WindowManager wm, WindowRegistry registry)
+        List<Discovered> discovered, WindowManager wm, WindowRegistry registry, List<WindowCandidate>? ordinary = null)
     {
         WindowNode? focused = wm.FocusedWindow;
         List<WindowCandidate> candidates = new(discovered.Count);
@@ -129,7 +129,7 @@ internal static class WindowCatalogue
             WorkspaceNode? workspace = node?.Workspace;
             WindowManagementInfo management = registry.DescribeManagement(window.Handle, window.Decision);
 
-            candidates.Add(new WindowCandidate(
+            var candidate = new WindowCandidate(
                 window.Handle,
                 window.Title,
                 window.ClassName,
@@ -156,7 +156,9 @@ internal static class WindowCatalogue
                 // beside it says the rest.
                 window.Decision.Manageable,
                 window.Decision.Manageable ? null : WindowFilter.CanBeOverridden(window.Decision.Reason),
-                management));
+                management);
+            candidates.Add(candidate);
+            if (ordinary is not null && WorthListing(window.Decision, window.Title)) ordinary.Add(candidate);
         }
 
         return candidates;

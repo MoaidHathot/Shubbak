@@ -17,6 +17,18 @@ schedule and breaking either is a different kind of event:
 
 ### Changed
 
+- **Less garbage on pipe reads.** Requests, replies and events are parsed from
+  their wire bytes. Large diagnostic and icon replies still work with .NET 10
+  and .NET 11 clients.
+- **Palette results are usable before their icons arrive.** Dalil loads pictures
+  for visible rows, retains downscaled pixels for the current DPI, and sleeps
+  between messages when closed. The expanded Inspect list takes one desktop
+  snapshot. Taj and Dalil no longer allocate a pixel array for each icon draw.
+- **One history sample per signal, regardless of monitor count.** Two genuinely
+  equal readings still count twice. Ayn also refreshes only the sources that
+  reported changes, and config validation shares one read and parse across the
+  sections it checks.
+
 - **Steadier animation deadlines.** Small timer delays no longer accumulate into a
   slower animation cadence, and busy IPC traffic no longer drives frames faster
   than the configured rate. Long stalls still skip ahead without catch-up bursts.

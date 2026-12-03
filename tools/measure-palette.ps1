@@ -13,6 +13,7 @@ param(
     [ValidateRange(1, 1000)] [int] $Operations = 500
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'ResidentImages.ps1')
 foreach ($name in @('Probe','CurrentRoot','Baseline','Output')) { Set-Variable $name ([IO.Path]::GetFullPath((Get-Variable $name -ValueOnly))) }
 if (Test-Path $Output) { throw "Refusing to overwrite $Output" }
 New-Item -ItemType Directory -Path $Output | Out-Null
@@ -31,11 +32,10 @@ function Counters {
     return $values
 }
 function Start-Stack([string] $version) {
-    & $cli stop
-    if ($LASTEXITCODE -ne 0) { throw 'Could not stop the normal stack.' }
+    Stop-ResidentImages $dist
     foreach ($name in $projects.Keys) {
         $from = if ($version -eq 'baseline') { Join-Path $Baseline "$name.exe" } else { Join-Path $CurrentRoot "$($projects[$name])/$name.exe" }
-        Copy-Item -LiteralPath $from -Destination (Join-Path $dist "$name.exe") -Force
+        Copy-ResidentImage $from (Join-Path $dist "$name.exe")
     }
     Start-Process -FilePath (Join-Path $dist 'shubbak-wm.exe') -WorkingDirectory $dist
     $ready = [Diagnostics.Stopwatch]::StartNew()

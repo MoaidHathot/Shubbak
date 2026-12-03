@@ -2,6 +2,15 @@ using System.Text;
 
 namespace Shubbak.Ipc.Tests;
 
+internal static class FrameTestReading
+{
+    internal static async ValueTask<string?> ReadLineAsync(this BoundedLineReader reader, CancellationToken token = default)
+    {
+        var (present, text) = await reader.ReadAsync(static line => Encoding.UTF8.GetString(line), token);
+        return present ? text : null;
+    }
+}
+
 public sealed class BoundedLineReaderTests
 {
     [Theory]
@@ -32,6 +41,15 @@ public sealed class BoundedLineReaderTests
         using var reader = new BoundedLineReader(stream, 4);
         Assert.Equal(expected, await reader.ReadLineAsync());
         Assert.Null(await reader.ReadLineAsync());
+    }
+
+    [Fact]
+    public async Task RequestReaderKeepsHistoricalEmbeddedCrAndUtf8ReplacementBehavior()
+    {
+        using var stream = new FragmentedStream([(byte)'a', 13, 0xFF, (byte)'b', 10, 0xC2, 13, 0xA1, 10], 2);
+        using var reader = new BoundedLineReader(stream, 4);
+        Assert.Equal("a\uFFFDb", await reader.ReadLineAsync());
+        Assert.Equal("\uFFFD\uFFFD", await reader.ReadLineAsync());
     }
 
     [Fact]
