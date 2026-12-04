@@ -2,31 +2,37 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using Shubbak.Core.Processes;
+using Shubbak.TestWindow;
 
 namespace Shubbak.Native.Tests;
 
 public sealed class WorkerProcessTests
 {
     private static readonly TimeSpan Budget = TimeSpan.FromSeconds(15);
-    private static ProcessStartInfo Sleeper() => new("cmd.exe",
-        "/c powershell.exe -NoProfile -NonInteractive -Command \"$PID; Start-Sleep -Seconds 90\"")
+
+    private static async Task<int> ReadLeafPidAsync(WorkerProcess worker)
     {
-        UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true,
-    };
+        using var deadline = new CancellationTokenSource(Budget);
+        string? line = await worker.Process.StandardOutput.ReadLineAsync(deadline.Token);
+        Assert.True(int.TryParse(line, NumberStyles.None, CultureInfo.InvariantCulture, out int pid) && pid > 0,
+            $"worker {worker.Process.Id} did not report a grandchild PID: {line ?? "<EOF>"}");
+        Assert.NotEqual(worker.Process.Id, pid);
+        return pid;
+    }
 
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task StoppingOrDisposingAWorkerEndsItsGrandchild(bool dispose)
     {
-        using WorkerProcess worker = Win32WorkerProcess.Start(Sleeper());
+        using WorkerProcess worker = Win32WorkerProcess.Start(WorkerTree.StartInfo());
         using Process root = Process.GetProcessById(worker.Process.Id);
-        int pid = int.Parse((await worker.Process.StandardOutput.ReadLineAsync().WaitAsync(Budget))!, CultureInfo.InvariantCulture);
-        using Process grandchild = Process.GetProcessById(pid);
+        using Process grandchild = Process.GetProcessById(await ReadLeafPidAsync(worker));
+        Assert.False(grandchild.HasExited);
+        Task exited = Task.WhenAll(root.WaitForExitAsync(), grandchild.WaitForExitAsync());
         if (dispose) worker.Dispose();
         else worker.Stop();
-        await root.WaitForExitAsync().WaitAsync(Budget);
-        await grandchild.WaitForExitAsync().WaitAsync(Budget);
+        await exited.WaitAsync(Budget);
         Assert.True(root.HasExited);
         Assert.True(grandchild.HasExited);
     }
@@ -34,21 +40,24 @@ public sealed class WorkerProcessTests
     [Fact]
     public async Task IndependentWorkersDoNotShareAKillScope()
     {
-        using WorkerProcess first = Win32WorkerProcess.Start(Sleeper());
-        using WorkerProcess second = Win32WorkerProcess.Start(Sleeper());
-        await first.Process.StandardOutput.ReadLineAsync().WaitAsync(Budget);
-        await second.Process.StandardOutput.ReadLineAsync().WaitAsync(Budget);
+        using WorkerProcess first = Win32WorkerProcess.Start(WorkerTree.StartInfo());
+        using WorkerProcess second = Win32WorkerProcess.Start(WorkerTree.StartInfo());
+        using Process firstLeaf = Process.GetProcessById(await ReadLeafPidAsync(first));
+        using Process secondLeaf = Process.GetProcessById(await ReadLeafPidAsync(second));
+        Task firstExited = Task.WhenAll(first.Process.WaitForExitAsync(), firstLeaf.WaitForExitAsync());
+        Task secondExited = Task.WhenAll(second.Process.WaitForExitAsync(), secondLeaf.WaitForExitAsync());
         first.Stop();
-        await first.Process.WaitForExitAsync().WaitAsync(Budget);
+        await firstExited.WaitAsync(Budget);
         Assert.False(second.Process.HasExited);
+        Assert.False(secondLeaf.HasExited);
         second.Stop();
-        await second.Process.WaitForExitAsync().WaitAsync(Budget);
+        await secondExited.WaitAsync(Budget);
     }
 
     [Fact]
     public async Task ARequestedSuspendedStartDoesNotExecuteUntilResumed()
     {
-        ProcessStartInfo info = Sleeper();
+        ProcessStartInfo info = WorkerTree.StartInfo();
         info.StartSuspended = true;
         using WorkerProcess worker = Win32WorkerProcess.Start(info);
         Task<string?> output = worker.Process.StandardOutput.ReadLineAsync();

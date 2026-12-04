@@ -28,6 +28,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Taj\Taj.csproj" />
+    <ProjectReference Include="..\Shubbak.TestWindow\Shubbak.TestWindow.csproj" />
   </ItemGroup>
 
   <ItemGroup>

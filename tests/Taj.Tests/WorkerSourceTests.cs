@@ -1,5 +1,8 @@
 using System.Diagnostics;
+using System.Globalization;
+using Shubbak.Core.Processes;
 using Shubbak.Native;
+using Shubbak.TestWindow;
 using Taj.Core.Sources;
 
 namespace Taj.Tests;
@@ -7,18 +10,40 @@ namespace Taj.Tests;
 public sealed class WorkerSourceTests
 {
     [Fact]
-    public async Task AJobOwnedSourcePublishesAndStopsItsGrandchild()
+    public Task AJobOwnedSourcePublishesAndStopsItsGrandchild() =>
+        CheckSourceAsync(Win32WorkerProcess.Start, TimeSpan.FromSeconds(15));
+
+    [Fact]
+    public Task DisposingStopsTheProgramItStarted() =>
+        CheckSourceAsync(null, TimeSpan.FromSeconds(30)); // Exercise ProcessSource's portable tree-kill fallback.
+
+    private static async Task CheckSourceAsync(Func<ProcessStartInfo, WorkerProcess>? start, TimeSpan readyBudget)
     {
         var ready = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var source = new ProcessSource("worker",
-            "cmd.exe /c powershell.exe -NoProfile -NonInteractive -Command \"$PID; Start-Sleep -Seconds 90\"",
-            startProcess: Win32WorkerProcess.Start);
-        source.Changed += value => { if (int.TryParse(value.Value, out int pid)) ready.TrySetResult(pid); };
+        using var source = new ProcessSource("worker", WorkerTree.CommandLine, startProcess: start);
+        source.Changed += value =>
+        {
+            if (int.TryParse(value.Value, NumberStyles.None, CultureInfo.InvariantCulture, out int pid) && pid > 0)
+                ready.TrySetResult(pid);
+            else ready.TrySetException(new InvalidOperationException($"Expected a grandchild PID, got '{value.Value}'."));
+        };
         source.Start();
-        int childId = await ready.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        int childId = await ready.Task.WaitAsync(readyBudget);
         using Process child = Process.GetProcessById(childId);
-        source.Dispose();
-        await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
-        Assert.True(child.HasExited);
+        Assert.False(child.HasExited);
+        Task exited = child.WaitForExitAsync();
+        try
+        {
+            var elapsed = Stopwatch.StartNew();
+            source.Dispose();
+            elapsed.Stop();
+            await exited.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.True(child.HasExited);
+            Assert.True(elapsed.Elapsed < TimeSpan.FromSeconds(5), $"dispose took {elapsed.Elapsed.TotalMilliseconds:F0} ms");
+        }
+        finally
+        {
+            if (!child.HasExited) { child.Kill(); await exited.WaitAsync(TimeSpan.FromSeconds(10)); }
+        }
     }
 }

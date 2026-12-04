@@ -23,6 +23,7 @@ internal static class Program
         if (args is ["--worker-leaf"])
         {
             Console.WriteLine(Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
+            Console.Out.Flush(); // The parent must observe readiness while this process is still alive.
             Thread.Sleep(TimeSpan.FromSeconds(90));
             return 0;
         }
