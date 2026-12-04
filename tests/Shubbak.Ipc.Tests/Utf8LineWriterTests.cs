@@ -3,30 +3,48 @@ using System.Text.Json;
 
 namespace Shubbak.Ipc.Tests;
 
+// The allocation check warms the real shared JSON metadata and ArrayPool. Run
+// this collection apart from the large-frame and concurrent pipe workloads.
+[CollectionDefinition(nameof(WriterAllocationIsolation), DisableParallelization = true)]
+public sealed class WriterAllocationIsolation;
+
+[Collection(nameof(WriterAllocationIsolation))]
 public sealed class Utf8LineWriterTests
 {
     [Fact]
-    public async Task RepeatedEscapedFramesDoNotAllocateAfterWarmup()
+    public void RepeatedEscapedFramesDoNotAllocateAfterWarmup()
     {
         using var stream = new MemoryStream();
         var writer = new Utf8LineWriter(stream);
         var response = new IpcResponse(1, true, new string('"', 4096));
-        for (int i = 0; i < 20; i++)
-        {
-            stream.SetLength(0);
-            await writer.WriteAsync(response, IpcJsonContext.Default.IpcResponse);
-        }
+        var shape = IpcJsonContext.Default.IpcResponse;
+        CompleteInMemory(writer.WriteAsync(response, shape));
         long length = stream.Length;
+
+        WriteBatch(); // Exercise the same call sites, buffers and length check as the measured batch.
         long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 100; i++)
-        {
-            stream.SetLength(0);
-            await writer.WriteAsync(response, IpcJsonContext.Default.IpcResponse);
-            if (stream.Length != length) throw new InvalidOperationException("The frame was not written completely.");
-        }
+        WriteBatch();
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         Assert.Equal(0, allocated);
-        Assert.Equal(response, JsonSerializer.Deserialize(stream.GetBuffer().AsSpan(0, checked((int)stream.Length)), IpcJsonContext.Default.IpcResponse));
+        Assert.Equal(response, JsonSerializer.Deserialize(stream.GetBuffer().AsSpan(0, checked((int)stream.Length)), shape));
+
+        void WriteBatch()
+        {
+            for (int i = 0; i < 100; i++)
+            {
+                stream.SetLength(0);
+                CompleteInMemory(writer.WriteAsync(response, shape));
+                if (stream.Length != length) throw new InvalidOperationException("The frame was not written completely.");
+            }
+        }
+    }
+
+    private static void CompleteInMemory(ValueTask write)
+    {
+        // A per-thread allocation counter cannot span a suspension. MemoryStream
+        // completes synchronously; fail if that precondition ever stops holding.
+        if (!write.IsCompleted) throw new InvalidOperationException("The in-memory frame write suspended.");
+        write.GetAwaiter().GetResult();
     }
 
     [Fact]
