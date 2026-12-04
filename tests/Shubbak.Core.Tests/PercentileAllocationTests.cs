@@ -1,7 +1,9 @@
 using Shubbak.Core.Diagnostics;
+using Shubbak.Tests;
 
 namespace Shubbak.Core.Tests;
 
+[Collection(AllocationChecks.Name)]
 public sealed class PercentileAllocationTests
 {
     [Fact]

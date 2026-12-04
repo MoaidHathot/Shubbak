@@ -101,6 +101,14 @@ allocated bytes per tick; the number to keep at zero is the frame's. A change th
 adds a subscriber to an IPC topic costs the daemon a lock per event on its own thread,
 which is why the bar subscribes to exactly the topics it reads and no more.
 
+For exact `GC.GetAllocatedBytesForCurrentThread()` assertions, see
+`tests/Shared/AllocationChecks.cs`. A background collection on .NET 10/11 can
+charge unused allocation space to a thread even across an empty loop
+([dotnet/runtime#134724](https://github.com/dotnet/runtime/issues/134724)).
+The non-parallel test collection uses blocking GC for the measurement and
+restores the original mode afterward. Warm the same operation you measure and
+take both counter readings on the same thread.
+
 ## Releases
 
 [RELEASING.md](RELEASING.md). You will not need it for a contribution; it is here so

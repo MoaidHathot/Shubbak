@@ -1,4 +1,5 @@
 using Shubbak.Core.Diagnostics;
+using Shubbak.Tests;
 
 namespace Shubbak.Core.Tests;
 
@@ -11,6 +12,7 @@ namespace Shubbak.Core.Tests;
 /// way to notice them regressing. Reasoning about performance from source is what
 /// that absence forces, and reasoning is not measurement.
 /// </remarks>
+[Collection(AllocationChecks.Name)]
 public sealed class LatencyStatsTests
 {
     [Fact]

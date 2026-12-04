@@ -30,6 +30,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\Shared\AllocationChecks.cs" Link="AllocationChecks.cs" />
     <Using Include="Xunit" />
   </ItemGroup>
 

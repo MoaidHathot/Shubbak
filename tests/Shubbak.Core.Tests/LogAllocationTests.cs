@@ -1,4 +1,5 @@
 using Shubbak.Core.Diagnostics;
+using Shubbak.Tests;
 
 namespace Shubbak.Core.Tests;
 
@@ -19,7 +20,7 @@ namespace Shubbak.Core.Tests;
 /// </para>
 /// </remarks>
 [Collection("Logging")]
-public sealed class LogAllocationTests : IDisposable
+public sealed class LogAllocationTests : IDisposable, IClassFixture<AllocationGcMode>
 {
     public LogAllocationTests()
     {

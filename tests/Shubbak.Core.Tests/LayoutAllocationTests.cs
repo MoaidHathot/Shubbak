@@ -1,9 +1,11 @@
 using Shubbak.Core.Geometry;
 using Shubbak.Core.Layouts;
 using Shubbak.Core.Tree;
+using Shubbak.Tests;
 
 namespace Shubbak.Core.Tests;
 
+[Collection(AllocationChecks.Name)]
 public sealed class LayoutAllocationTests
 {
     [Theory]

@@ -1,14 +1,10 @@
 using System.Text;
 using System.Text.Json;
+using Shubbak.Tests;
 
 namespace Shubbak.Ipc.Tests;
 
-// The allocation check warms the real shared JSON metadata and ArrayPool. Run
-// this collection apart from the large-frame and concurrent pipe workloads.
-[CollectionDefinition(nameof(WriterAllocationIsolation), DisableParallelization = true)]
-public sealed class WriterAllocationIsolation;
-
-[Collection(nameof(WriterAllocationIsolation))]
+[Collection(AllocationChecks.Name)]
 public sealed class Utf8LineWriterTests
 {
     [Fact]

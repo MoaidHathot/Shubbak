@@ -1,5 +1,6 @@
 using Shubbak.Core.Animation;
 using Shubbak.Core.Geometry;
+using Shubbak.Tests;
 
 namespace Shubbak.Core.Tests;
 
@@ -25,6 +26,7 @@ namespace Shubbak.Core.Tests;
     /// warmed layout/inverse-resize constraints. Here the frame path is isolated.
 /// </para>
 /// </remarks>
+[Collection(AllocationChecks.Name)]
 public sealed class TickAllocationTests
 {
     private static AnimationEngine Engine() =>
