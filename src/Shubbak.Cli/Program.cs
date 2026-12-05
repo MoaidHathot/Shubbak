@@ -61,6 +61,7 @@ internal static class Program
             return args[0] switch
             {
                 "inspect" => await InspectAsync(args).ConfigureAwait(false),
+                "explain-key" => await ExplainKeyAsync(args).ConfigureAwait(false),
                 "query" => await QueryAsync(args).ConfigureAwait(false),
                 "sub" or "subscribe" => await SubscribeAsync(args).ConfigureAwait(false),
             "check-config" => CheckConfig(args),
@@ -96,6 +97,36 @@ internal static class Program
             Console.Error.WriteLine($"shubbak: {ex.Message}");
             return 1;
         }
+    }
+
+    private static async Task<int> ExplainKeyAsync(string[] args)
+    {
+        if (args.Length != 2)
+        {
+            Console.Error.WriteLine("Usage: shubbak explain-key <chord>");
+            return 1;
+        }
+        await using var client = await ConnectAsync().ConfigureAwait(false);
+        return await PrintInspectionAsync(client, InspectionReport.ShortcutMethod, args[1]).ConfigureAwait(false);
+    }
+
+    internal static async Task<int> PrintInspectionAsync(IpcClient client, string method, string payload)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        IpcResponse reply = await client.SendAsync(method, payload, timeout.Token).ConfigureAwait(false);
+        if (!reply.Ok || reply.Data is not { } json ||
+            JsonSerializer.Deserialize(json, IpcJsonContext.Default.InspectionReport)?.Lines is not { Count: > 0 } lines)
+        {
+            Console.Error.WriteLine($"shubbak: {reply.Error ?? "No inspection report received."}");
+            return 1;
+        }
+        // A redirected Windows console may default to an OEM code page. A report copied to a file
+        // must keep the actual window titles; changing the shared console's code page is unnecessary.
+        using var utf8 = Console.IsOutputRedirected
+            ? new StreamWriter(Console.OpenStandardOutput(), new System.Text.UTF8Encoding(false), leaveOpen: true) : null;
+        var output = utf8 ?? Console.Out;
+        foreach (var line in lines) output.WriteLine($"{line.Label}: {line.Value}");
+        return 0;
     }
 
     /// <summary>
@@ -1204,6 +1235,7 @@ internal static class Program
             shubbak resize --width +5%
             shubbak layout --set fibonacci
             shubbak layout --cycle
+            shubbak undo-layout
             shubbak toggle-floating
             shubbak wm-reload-config
             shubbak wm-exit
@@ -1309,6 +1341,8 @@ internal static class Program
           check-config [path]  Validate a config file, with carets under any
                                problems. Exits non-zero only for errors.
 
+          explain-key <chord>  Explain the default and current binding, with its source line.
+
           config init          Write a starter config, if there is not one already.
                     --path <p> Write it somewhere specific.
                     --force    Overwrite an existing file.
@@ -1332,6 +1366,8 @@ internal static class Program
                                broken.
                     --print    Print the rule instead of adding it.
                     --file <p> Add the rules in a KDL file instead (- for stdin).
+          rule preview         Same window/verb or --file arguments as rule add;
+                               list current matches without editing or running the rules.
           rule remove <name>   Take a rule out of the config and reload. Prints
                                the rule so it can be put back.
                     --line <n> Which one, when two rules share a name.

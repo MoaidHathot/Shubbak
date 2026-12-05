@@ -91,6 +91,7 @@ public abstract record WmCommand
         ResumeCommand or
         ToggleSuspendCommand or
         CycleLayoutCommand or
+        UndoLayoutCommand or
         ScratchpadCommand or
 
         // Destructive, or expensive, or both.
@@ -355,6 +356,11 @@ public sealed record EqualiseCommand : WmCommand
 }
 
 // ---- structure -------------------------------------------------------------
+
+public sealed record UndoLayoutCommand(Guid? Expected = null) : WmCommand
+{
+    public override string Name => "undo-layout";
+}
 
 /// <summary><c>toggle-tiling-direction</c></summary>
 public sealed record ToggleTilingDirectionCommand : WmCommand

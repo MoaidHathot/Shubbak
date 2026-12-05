@@ -14,6 +14,16 @@ namespace Dalil.Core;
 /// </remarks>
 public static class PaletteEntries
 {
+    /// <summary>A lookup for a chord that need not occur anywhere in the file. Normal Help searches stay cheap.</summary>
+    public static IReadOnlyList<PaletteEntry> TypedShortcut(string term)
+    {
+        if (!term.StartsWith("key ", StringComparison.OrdinalIgnoreCase)) return [];
+        string chord = term[4..].Trim();
+        if (!KeyParser.TryParse(chord, default, out _, out _)) return [];
+        return [new PaletteEntry($"Explain key {chord}", "Check this shortcut against the live keymap", [], "", Rank: 500)
+            { Inspection = new(InspectionKind.Shortcut, chord) }];
+    }
+
     /// <summary>
     /// How many of the most recently focused windows keep pure recency order.
     /// </summary>
@@ -295,15 +305,20 @@ public static class PaletteEntries
 
             if (unavailable is not null) badges.Add("not now");
 
+            // Verbs needing arguments are completed. A labelled undo must still refer to the
+            // edit the user chose if a different workspace or edit wins the race to dispatch.
+            string run = command.Arguments.Count == 0 ? command.Verb : string.Empty;
+            string summary = command.Summary;
+            if (command.Verb == "undo-layout" && status is { } undo)
+            {
+                run = undo.UndoRevision is { } edit ? $"undo-layout --if-edit {edit:N}" : string.Empty;
+                summary = undo.UndoDescription ?? summary;
+            }
             entries.Add(new PaletteEntry(
                 command.Verb,
-                unavailable ?? command.Summary,
+                unavailable ?? summary,
                 badges,
-
-                // A verb that takes arguments cannot simply be run. Offering it as
-                // text to complete is honest; running it with no argument would be
-                // rejected by the parser and read as the palette being broken.
-                command.Arguments.Count == 0 ? command.Verb : string.Empty,
+                run,
 
                 // Below everything that would do something, and above nothing. Still
                 // findable by name, which is the whole point of leaving it in.
@@ -323,6 +338,8 @@ public static class PaletteEntries
     /// </remarks>
     private static string? WhyNotNow(string verb, WmStatus status) => verb switch
     {
+        "undo-layout" when status.UndoDescription is null => "no layout edit to undo on this workspace",
+
         "wm-resume" when !status.Suspended =>
             "nothing to resume - the window manager is already running",
 
@@ -1742,17 +1759,18 @@ public static class PaletteEntries
         {
             List<string> badges = [];
             if (binding.Mode is { Length: > 0 } mode) badges.Add(mode);
+            if (binding.Context is { } context) badges.Add($"context: {context}");
             if (!binding.RepeatsOnHold) badges.Add("no repeat");
 
             entries.Add(new PaletteEntry(
                 binding.Key,
-                string.Join(", ", binding.Commands),
+                binding.Commands.Count == 0 ? "disarm shortcut" : string.Join(", ", binding.Commands),
                 badges,
 
                 // Shown, not run. A keybinding is a name for something; pressing Enter
                 // on the line that describes Alt+Q should not close a window.
                 string.Empty,
-                Rank: 100));
+                Rank: 100) { Inspection = new(InspectionKind.Shortcut, binding.Key) });
         }
 
         return entries;

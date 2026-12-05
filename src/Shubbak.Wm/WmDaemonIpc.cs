@@ -33,6 +33,8 @@ internal sealed partial class WmDaemonIpc
             "command" => RunCommandAsync(request, client),
             "query" => QueryAsync(request),
             "inspect" => InspectAsync(request),
+            InspectionReport.ShortcutMethod => ExplainKeyAsync(request),
+            InspectionReport.RuleMethod => PreviewRuleAsync(request),
             WindowIcon.Method => Task.FromResult(WindowIconResponse(request)),
             "add-rule" => AddRuleAsync(request, client),
             "remove-rule" => RemoveRuleAsync(request, client),
@@ -86,6 +88,14 @@ internal sealed partial class WmDaemonIpc
         var icon = new WindowIcon(raw, pixels.Width, pixels.Height, Convert.ToBase64String(pixels.Bgra), pixels.Source);
 
         return new IpcResponse(request.Id, true, JsonSerializer.Serialize(icon, IpcJsonContext.Default.WindowIcon));
+    }
+
+    private async Task<IpcResponse> ExplainKeyAsync(IpcRequest request)
+    {
+        if (!KeyParser.TryParse(request.Payload ?? "", default, out var key, out var error))
+            return new(request.Id, false, null, error!.Message);
+        var report = await _daemon.InvokeAsync(() => _daemon.ExplainKey(key)).ConfigureAwait(false);
+        return new(request.Id, true, JsonSerializer.Serialize(report, IpcJsonContext.Default.InspectionReport));
     }
 
     /// <summary>
@@ -500,7 +510,12 @@ internal sealed partial class WmDaemonIpc
             return new PaletteSnapshot(
                 StateProjection.Snapshot(_daemon.Manager, _daemon.IsSuspended, _daemon.Session, _daemon.ActiveContexts, includeWindows: false),
                 ordinary ?? windows, everyWindow ? windows : [],
-                Commands, LayoutNames, _daemon.DescribeBindings(), _daemon.ReportContexts(), _daemon.DescribeArrangements());
+                Commands, LayoutNames, _daemon.DescribeBindings(), _daemon.ReportContexts(), _daemon.DescribeArrangements())
+            {
+                UndoOperation = _daemon.Manager.FocusedWorkspace?.UndoOperation,
+                UndoRevision = _daemon.Manager.FocusedWorkspace?.UndoRevision,
+                ContextBindings = _daemon.DescribeContextBindings(),
+            };
         }).ConfigureAwait(false);
         // The loop only captures values. Serializing the larger palette response
         // must not delay the next keyboard-command drain or animation frame.

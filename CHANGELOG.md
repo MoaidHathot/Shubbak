@@ -15,6 +15,15 @@ schedule and breaking either is a different kind of event:
 
 ## [Unreleased]
 
+### Added
+
+- **Undo the last layout edit** with `shubbak undo-layout` or the command in Dalil.
+  Each workspace remembers one edit, including a drag or a whole held resize key.
+- **Explain a shortcut** from Dalil's `?` list or `shubbak explain-key <chord>`.
+  See what normally runs and what wins now, with the mode or context and source line.
+- **Preview rule matches** beside Dalil's “Add it” action, or with `shubbak rule
+  preview --file candidate.kdl`. See which open windows match before changing anything.
+
 ### Changed
 
 - **Less garbage on pipe reads.** Requests, replies and events are parsed from
@@ -68,6 +77,9 @@ schedule and breaking either is a different kind of event:
   Platforms without that timer retain the previous millisecond timeout path.
 
 ### Fixed
+
+- Rule additions now refuse the whole batch if the loader would drop any proposed
+  rule, instead of reporting success for only part of the batch.
 
 - **Dalil explains exclusions and offers direct management overrides.** Manually
   released windows now say “released by you”; rule exclusions name the actual rule

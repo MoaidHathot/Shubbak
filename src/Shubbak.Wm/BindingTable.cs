@@ -28,7 +28,7 @@ public sealed class BoundShortcut(Keybinding binding, string? mode)
 /// allocation on any path.
 /// </para>
 /// </remarks>
-public sealed class BindingTable
+public sealed partial class BindingTable
 {
     /// <summary>
     /// Everything a lookup needs, published as one reference.

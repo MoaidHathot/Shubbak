@@ -351,6 +351,8 @@ public sealed class WmDaemon : IDisposable
 
     private readonly WinEventNotification[] _eventScratch = new WinEventNotification[256];
     private readonly KeyEvent[] _keyScratch = new KeyEvent[64];
+    private readonly long[] _editGestures = new long[256];
+    private long _nextEditGesture;
 
     /// <summary>
     /// Per-frame animation output. Pre-allocated because the tick path must not
@@ -1362,7 +1364,9 @@ public sealed class WmDaemon : IDisposable
             // ring, so one command that throws must not lose the chords typed after it.
             try
             {
-                Execute(binding.Commands);
+                ref long gesture = ref _editGestures[key.VirtualKey];
+                if (!key.IsRepeat || gesture == 0) gesture = ++_nextEditGesture;
+                Execute(binding.Commands, gesture);
             }
             catch (Exception ex)
             {
@@ -2723,7 +2727,7 @@ public sealed class WmDaemon : IDisposable
 
     // ---- rules -------------------------------------------------------------
 
-    private static WindowAttributes ToAttributes(nint handle)
+    internal static WindowAttributes ToAttributes(nint handle)
     {
         uint processId = Win32Window.GetProcessId(handle);
         string? path = Win32Window.GetProcessPath(processId);
@@ -2794,9 +2798,9 @@ public sealed class WmDaemon : IDisposable
     /// outcome handed back, and it calls <see cref="RunCommand"/> for itself.
     /// </para>
     /// </remarks>
-    private void Execute(IEnumerable<WmCommand> commands)
+    private void Execute(IEnumerable<WmCommand> commands, long gesture = 0)
     {
-        foreach (WmCommand command in commands) _ = RunCommand(command);
+        foreach (WmCommand command in commands) _ = RunCommand(command, rememberLayout: gesture != 0, gesture: gesture);
     }
 
     /// <summary>
@@ -2966,6 +2970,7 @@ public sealed class WmDaemon : IDisposable
     /// </remarks>
     internal IReadOnlyList<BindingInfo> DescribeBindings()
     {
+        if (_bindingDescriptions is not null) return _bindingDescriptions;
         List<BindingInfo> bindings = [];
 
         foreach (Keybinding binding in _config.Keybindings)
@@ -2975,14 +2980,32 @@ public sealed class WmDaemon : IDisposable
             foreach (Keybinding binding in mode.Keybindings)
                 bindings.Add(Describe(binding, mode.Name));
 
-        return bindings;
-
-        static BindingInfo Describe(Keybinding binding, string? mode) => new(
-            binding.Key.Display,
-            mode,
-            [.. binding.Commands.Select(c => c.Name)],
-            binding.RepeatsOnHold);
+        return _bindingDescriptions = bindings;
     }
+
+    // Keep v2's ordinary bindings list intact: an older client would mistake a context-only
+    // declaration for a default binding. Only a palette that understands the extra field reads it.
+    internal IReadOnlyList<BindingInfo>? DescribeContextBindings()
+    {
+        if (_contextBindingDescriptions is null)
+        {
+            List<BindingInfo> bindings = [];
+            foreach (ContextDefinition context in _baseConfig.Contexts)
+                foreach (Keybinding binding in context.Effects.Bindings)
+                    bindings.Add(Describe(binding, null, context.Name));
+            _contextBindingDescriptions = bindings;
+        }
+        return _contextBindingDescriptions.Count == 0 ? null : _contextBindingDescriptions;
+    }
+
+    private static BindingInfo Describe(Keybinding binding, string? mode, string? context = null) => new(
+        binding.Key.Display, mode, [.. binding.Commands.Select(c => c.Name)], binding.RepeatsOnHold) { Context = context };
+
+    private IReadOnlyList<BindingInfo>? _bindingDescriptions;
+    private List<BindingInfo>? _contextBindingDescriptions;
+
+    internal InspectionReport ExplainKey(KeyBinding key) =>
+        _bindings.Explain(key, _contexts.ActiveDefinitions(), _suspended, _resumeHotKey.Display);
 
     /// <summary>
     /// The workspaces a window will follow you to, other than the one it is on.
@@ -3075,7 +3098,10 @@ public sealed class WmDaemon : IDisposable
     /// window it matched; false for a keybinding or the pipe, which act on whatever
     /// the user is looking at and must be refused when that is not one of ours.
     /// </param>
-    internal CommandOutcome RunCommand(WmCommand command, CommandOrigin? origin = null, bool targetSettled = false)
+    /// <param name="rememberLayout">Whether this is an explicit user edit.</param>
+    /// <param name="gesture">Nonzero across the commands and repeats of one physical press.</param>
+    internal CommandOutcome RunCommand(WmCommand command, CommandOrigin? origin = null, bool targetSettled = false,
+        bool rememberLayout = true, long gesture = 0)
     {
         if (!targetSettled && !ResolveTarget(command))
         {
@@ -3088,7 +3114,7 @@ public sealed class WmDaemon : IDisposable
 
         try
         {
-            CommandOutcome outcome = _executor.Execute(command);
+            CommandOutcome outcome = _executor.Execute(command, rememberLayout && !targetSettled, gesture);
 
             // The one host action whose answer the caller needs. Suspend, exit and the
             // rest cannot fail in a way a reply could say; a pin can - the context may
@@ -3099,7 +3125,7 @@ public sealed class WmDaemon : IDisposable
             // The other one. Whether the arrangement exists, whether anything in it is
             // here, how many were placed: all of it is the answer.
             if (outcome.Action == HostAction.Arrangement && outcome.Payload is { } arrangement)
-                outcome = ArrangeWorkspace(CommandExecutor.DecodeArrangement(arrangement));
+                outcome = ArrangeWorkspace(CommandExecutor.DecodeArrangement(arrangement), rememberLayout && !targetSettled, gesture);
 
             if (outcome.Action == HostAction.SetManaged && outcome.Payload is { } management)
                 outcome = SetManaged(CommandExecutor.DecodeManagement(management));
@@ -3471,7 +3497,7 @@ public sealed class WmDaemon : IDisposable
     /// and writes the file; a restore reads the file and hands the tree to
     /// <see cref="WindowManager.RestoreArrangement"/>, whose events say how it went.
     /// </remarks>
-    private CommandOutcome ArrangeWorkspace(ArrangementCommand command)
+    private CommandOutcome ArrangeWorkspace(ArrangementCommand command, bool rememberLayout, long gesture)
     {
         switch (command.Action)
         {
@@ -3506,7 +3532,7 @@ public sealed class WmDaemon : IDisposable
                 if (_arrangements.Find(command.Arrangement) is not { } recorded)
                     return Refused("arrangement", NoSuchArrangement(command.Arrangement));
 
-                CommandOutcome outcome = new(_wm.RestoreArrangement(recorded));
+                CommandOutcome outcome = new(_wm.RestoreArrangement(recorded, rememberLayout, gesture));
 
                 foreach (WmEvent raised in outcome.Result.Events)
                 {
@@ -6412,6 +6438,8 @@ public sealed class WmDaemon : IDisposable
         _loadedConfigStamp = stamp;
 
         _baseConfig = result.Config;
+        _bindingDescriptions = null;
+        _contextBindingDescriptions = null;
 
         // The contexts are told about the new file first, so the active ones survive
         // where the file still declares them; then what is in force is the file with
@@ -6607,6 +6635,8 @@ public sealed class WmDaemon : IDisposable
 
     /// <summary>The configuration file in effect, or null when running on defaults.</summary>
     internal string? ConfigPath => _configPath;
+
+    internal IReadOnlyDictionary<string, AppDefinition> LoadedApps => _config.Apps;
 
     /// <summary>
     /// The configuration file as <c>query config-path</c> reports it: which one, and

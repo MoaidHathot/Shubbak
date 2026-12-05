@@ -83,6 +83,12 @@ each a whole line, and carries the `id` you sent, so one connection can hold a
 context with a lease and hear that the file was reloaded. The watcher and
 `shubbak context --hold` do exactly that.
 
+Two read-only methods return `{"lines":[{"label":"…","value":"…"}]}`. `explain-key`
+takes a chord as its payload; `preview-rule` takes a candidate KDL rule or `rules`
+block. Preview uses the loaded app definitions. The counts describe matcher results,
+not a promise that a command will run or a filter can be overridden. It reports up
+to 50 windows per rule and counts the rest. Neither method edits the configuration.
+
 ## Listening
 
 ```

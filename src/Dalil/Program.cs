@@ -114,6 +114,7 @@ internal static class Program
         s_palette.Augment((mode, term) => mode switch
         {
             PaletteMode.Commands => CommandComposer.Compose(term, s_completions),
+            PaletteMode.Help => PaletteEntries.TypedShortcut(term),
 
             PaletteMode.Windows when term.Length == 0 => s_sources.Context ?? [],
 
@@ -125,6 +126,12 @@ internal static class Program
         // ">" left the box saying "commands" while the rows underneath were still
         // windows.
         s_palette.ModeChanged += mode => s_palette!.SetEntries(s_sources.For(mode));
+
+        s_palette.InspectionRequested += (query, token) => _ = Task.Run(async () =>
+        {
+            var rows = await s_connection!.InspectRowsAsync(query).ConfigureAwait(false);
+            Post(() => s_palette?.ShowPendingChoices(token, rows));
+        });
 
         // Asked on a background thread and shown on the palette's own, because the
         // window manager has to assemble the report and the message loop cannot wait
@@ -213,7 +220,7 @@ internal static class Program
                 if (s_palette is not { } palette) return;
 
                 if (result.Succeeded)
-                    palette.ShowScriptChoices(question, PaletteEntries.ScriptChoices(question, result.Lines, s_completions, s_sources.WorkspaceLabels));
+                    palette.ShowPendingChoices(question, PaletteEntries.ScriptChoices(question, result.Lines, s_completions, s_sources.WorkspaceLabels));
                 else
                     palette.ShowScriptFailure(question, result.Failure!);
             });

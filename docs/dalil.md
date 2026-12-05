@@ -55,6 +55,11 @@ every key.
 
 ## Searching
 
+In `?`, Enter on one of your bindings explains what that chord would do now. The
+report compares the default with the winning binding, names its line, and explains
+disarming or a mode swallowing an unbound key. To ask about a chord that has no row,
+type `?key alt+f9`. The terminal equivalent is `shubbak explain-key alt+f9`.
+
 The matcher is a subsequence matcher with opinions: every letter you type must appear
 in order, and the score comes from *where* it lands. Letters at the start of a word,
 after a separator or at a camel-case boundary are worth far more than letters in the
@@ -128,7 +133,9 @@ it to a workspace, and "Match it, decide later" — the matchers written and the
 block left to you — are always there.
 
 Enter on a choice reads the rule. **Ctrl+Enter** is where it leaves the palette:
-**Add it to the config and reload** appends it to `shubbak.kdl` and reloads, and the
+**Preview rule matches** lists the open windows whose attributes match, without
+executing any action. It includes managed windows on other workspaces and visible
+unmanaged windows. **Add it to the config and reload** appends it to `shubbak.kdl` and reloads, and the
 answer says what happened — *Added "ignore ms-teams" at line 412 and reloaded. "Teams"
 was released.* — with **Remove it again** right under it, because it did not ask
 first. **Copy the rule** and **Open the config** remain for the user who would rather

@@ -15,6 +15,8 @@ internal enum PaletteChoice
     /// <summary>Ask the window manager to describe a window.</summary>
     Inspect,
 
+    ReadInspection,
+
     /// <summary>Open the row's whole text, broken across rows.</summary>
     Expand,
 
@@ -256,6 +258,7 @@ internal static class PaletteInput
         // want, and a help screen that ignores that has taught them the key and then
         // refused to honour it.
         if (entry.SwitchesTo is not null) return PaletteChoice.SwitchMode;
+        if (entry.Inspection.Kind != InspectionKind.None) return PaletteChoice.ReadInspection;
 
         // Some rows explain rather than do.
         //
@@ -402,6 +405,8 @@ internal static class PaletteInput
         null => string.Empty,
         { SwitchesTo: not null } => "go",
         { Explains: not null } => "inspect",
+        { Inspection.Kind: InspectionKind.Shortcut } => "explain shortcut",
+        { Inspection.Kind: InspectionKind.Rule } => "preview matches",
         { Copies.Length: > 0 } => "copy",
         { Applies: not null } => "add it",
         { Removes: not null } => "remove it",

@@ -26,6 +26,11 @@ namespace Shubbak.Core.Tree;
 /// </remarks>
 public sealed class WorkspaceNode : ContainerNode
 {
+    internal Wm.LayoutCheckpoint? Checkpoint { get; set; }
+
+    public string? UndoOperation => Checkpoint?.Operation;
+    public Guid? UndoRevision => Checkpoint?.Revision;
+
     public WorkspaceNode(string name, ILayout? layout = null)
         : base(layout)
     {

@@ -220,6 +220,8 @@ public sealed record PaletteEntry(
     long? Composes = null,
     ScriptPrompt? Runs = null)
 {
+    public InspectionQuery Inspection { get; init; }
+
     /// <summary>Whether there is anything Ctrl+Enter could show, without working out what.</summary>
     public bool HasActions => Actions is { Count: > 0 } || ActionsFactory is not null;
 
@@ -270,6 +272,9 @@ public readonly record struct WmStatus(
     bool Connected = true,
     IReadOnlyList<string>? Contexts = null)
 {
+    public string? UndoDescription { get; init; }
+    public Guid? UndoRevision { get; init; }
+
     /// <summary>Before anything has been read, which is not the same as being offline.</summary>
     public static WmStatus Unknown => new(false, null, false, Connected: true);
 

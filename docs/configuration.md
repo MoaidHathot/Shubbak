@@ -175,6 +175,12 @@ in cascade order. `altgr+q` explicitly binds AltGr text if that is intentional.
 Windows' native resume hotkey cannot express sides or AltGr: provide an additional
 generic `wm-resume`/`wm-toggle-suspend` binding to resume by keyboard in that case.
 
+`shubbak explain-key alt+shift+q` compares the default binding with the one in force now.
+It names the winning context or mode and source line, whether the key runs on press or
+release, and whether an unbound key is passed through or swallowed. If left and right
+would do different things, the answer shows both. It looks up a chord you name; there
+is no need to press it. In Dalil, select the binding in `?`, or type `?key alt+shift+q`.
+
 ### `for-each` — stop copy-pasting
 
 Nineteen workspaces is forty near-identical lines in most window managers, and every
@@ -303,6 +309,8 @@ shubbak rule list                          # every rule in force, with its line
 shubbak rule add --ignore                  # click a window; a rule that ignores it
 shubbak rule add 0x2041E --manage --float  # by handle, taking it on and floating it
 shubbak rule add --workspace 2 --print     # show the rule instead of adding it
+shubbak rule preview 0x2041E --float       # which other open windows would match?
+shubbak rule preview --file candidate.kdl  # also accepts bare rules, and - for stdin
 shubbak rule remove "ignore ms-teams"      # and take it out again
 ```
 
@@ -512,6 +520,19 @@ never knew stays, at the end, with the share it would have had as one more child
 `shubbak arrangements` lists them, `arrangement.restored` on the event stream says how
 many were placed, and the palette completes the names.
 
+### Undo the last layout edit
+
+`shubbak undo-layout` restores the layout immediately before the last edit on the
+focused workspace. If you saved `coding` at 70/30, resized to 60/40, then ran
+`equalise`, undo gets you 60/40; `arrangement --restore coding` gets you 70/30.
+
+A tiled move or swap within the workspace, a drag or resize, a split, a layout or
+master-count change, and restoring an arrangement can each be undone. A held key is
+one gesture. Focus changes and failed or redundant edits don't replace a checkpoint.
+Each workspace has one step, kept until used, replaced, or the daemon exits. Windows
+that closed or moved away are skipped; a replacement window isn't the original.
+Dalil’s command list names the edit and workspace, and refuses a stale selection.
+
 ## Animation
 
 Per-event durations and cubic-bezier curves, in the `animation` section: `window-open`,
@@ -586,7 +607,7 @@ where a verb is explicitly limited to window rules.
 **Focus & movement** — `focus` `focus-window` `focus-recent-window` `move`
 `move-workspace` `resize` `equalise` `split` `toggle-tiling-direction`
 
-**Layout & state** — `layout` `float` `tile` `toggle-floating` `toggle-fullscreen`
+**Layout & state** — `layout` `undo-layout` `float` `tile` `toggle-floating` `toggle-fullscreen`
 `toggle-minimized` `close`
 
 **Workspaces & stashing** — `tag` `sticky` `scratchpad`

@@ -48,7 +48,10 @@ public static class BindingChords
         return (mask, result);
     }
 
-    private static int Expand(KeyBinding binding, int mask, Span<int> keys)
+    /// <summary>Enumerate physical variants of a query. An explicitly named side means just that side.</summary>
+    public static int ExpandQuery(KeyBinding binding, int mask, Span<int> keys) => Expand(binding, mask, keys, exact: true);
+
+    private static int Expand(KeyBinding binding, int mask, Span<int> keys, bool exact = false)
     {
         keys[0] = ((binding.Modifiers & KeyParser.BasicMask) << 16) | binding.VirtualKey;
         int count = 1;
@@ -58,9 +61,13 @@ public static class BindingChords
             if ((binding.Modifiers & basic) == 0 || (mask & (left | right)) == 0) continue;
             int required = binding.Modifiers & (left | right);
             int options = 0;
-            if ((left & required) == required) choices[options++] = left;
-            if ((right & required) == required) choices[options++] = right;
-            choices[options++] = left | right;
+            if (exact && required != 0) choices[options++] = required;
+            else
+            {
+                if ((left & required) == required) choices[options++] = left;
+                if ((right & required) == required) choices[options++] = right;
+                choices[options++] = left | right;
+            }
             // Work backwards: expansion must not overwrite unread prefixes.
             for (int i = count - 1; i >= 0; i--)
             {

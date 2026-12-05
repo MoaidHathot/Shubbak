@@ -33,6 +33,9 @@ public sealed record Keybinding(
     bool? Repeat = null,
     bool Release = false)
 {
+    /// <summary>Expanded commands, for a requested explanation. Never logged by the keyboard hook.</summary>
+    public string? CommandText { get; init; }
+
     /// <summary>Whether holding the key should keep running this binding.</summary>
     /// <remarks>
     /// The config wins when it says anything. Otherwise the commands decide, and a

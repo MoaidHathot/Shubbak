@@ -112,28 +112,8 @@ public static class ConfigEditor
         // Only rules. A block of anything else - `general { allow-shell-exec-over-ipc
         // #true }`, say - would be appended and would take effect, and the pipe this
         // arrives over is open to every process running as the user.
-        bool bare = false;
-
-        foreach (KdlNode node in parsed.Document.Nodes)
-        {
-            if (node.Name is "rule")
-            {
-                bare = true;
-                continue;
-            }
-
-            if (node.Name is not "rules")
-                return ConfigEdit.Refused($"Only rules can be added this way; the block contains '{node.Name}'.");
-
-            foreach (KdlNode child in node.Children)
-            {
-                if (child.Name is not "rule")
-                    return ConfigEdit.Refused($"Only rules can be added this way; the rules block contains '{child.Name}'.");
-            }
-        }
-
-        if (!parsed.Document.Nodes.Any(n => n.Name is "rule" || n.Children.Count > 0))
-            return ConfigEdit.Refused("There is no rule to add.");
+        if (CheckRuleBlock(parsed.Document, out bool bare, out int requested) is { } problem)
+            return ConfigEdit.Refused(problem);
 
         string newline = NewlineOf(existing);
         string body = Normalise(bare ? Wrap(block) : block, newline).TrimEnd();
@@ -180,10 +160,11 @@ public static class ConfigEditor
         // what was there.
         int had = before.Config.Rules.Count;
 
-        if (after.Config.Rules.Count <= had)
+        if (after.Config.Rules.Count - had != requested)
         {
             return ConfigEdit.Refused(
-                "The loader would drop the rule, so adding it would change nothing.",
+                requested == 1 ? "The loader would drop the rule, so adding it would change nothing."
+                    : "The loader would drop at least one requested rule; the batch was not added.",
                 [.. after.Diagnostics.Where(d => d.Code is "SHB0417" or "SHB0418" or "SHB0452")],
                 about: result);
         }
@@ -204,6 +185,29 @@ public static class ConfigEditor
             body,
             Refusal: null,
             Diagnostics: []);
+    }
+
+    internal static string? CheckRuleBlock(KdlDocument document, out bool bare, out int count)
+    {
+        bare = false;
+        bool wrapped = false;
+        count = 0;
+        foreach (var node in document.Nodes)
+        {
+            if (node.Name == "rule") { bare = true; count++; }
+            else if (node.Name == "rules")
+            {
+                wrapped = true;
+                foreach (var child in node.Children)
+                {
+                    if (child.Name != "rule") return $"Only rules can be added this way; the rules block contains '{child.Name}'.";
+                    count++;
+                }
+            }
+            else return $"Only rules can be added this way; the block contains '{node.Name}'.";
+        }
+        if (bare && wrapped) return "Use either bare rules or rules blocks, not both in one fragment.";
+        return count == 0 ? "There is no rule to add." : null;
     }
 
     /// <summary>

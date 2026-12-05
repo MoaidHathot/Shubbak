@@ -354,6 +354,27 @@ public sealed class WmConnection : IAsyncDisposable
             JsonSerializer.Serialize(new RuleAddition(kdl, handle, "the palette"), IpcJsonContext.Default.RuleAddition),
             failure);
 
+    public async Task<IReadOnlyList<PaletteEntry>> InspectRowsAsync(InspectionQuery query)
+    {
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_stopping.Token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            await using IpcClient client = new() { PipeName = PipeName };
+            await client.ConnectAsync(TimeSpan.FromSeconds(5), timeout.Token).ConfigureAwait(false);
+            var reply = await client.SendAsync(query.Method, query.Text, timeout.Token).ConfigureAwait(false);
+            if (reply.Ok && reply.Data is { } json &&
+                JsonSerializer.Deserialize(json, IpcJsonContext.Default.InspectionReport)?.Lines is { Count: > 0 } lines)
+                return [.. lines.Select((line, i) => new PaletteEntry(line.Value, line.Label, [], "", Rank: lines.Count - i,
+                    Expands: $"{line.Label}: {line.Value}"))];
+            return PaletteEntries.ForReportFailure(reply.Error ?? "No inspection report received.");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !_stopping.IsCancellationRequested)
+        {
+            return PaletteEntries.ForReportFailure($"Could not inspect: {ex.Message}");
+        }
+    }
+
     /// <summary>Asks the window manager to take one rule out of the configuration file and reload.</summary>
     /// <returns>What happened, or null with the reason in <paramref name="failure"/>.</returns>
     public Task<RuleChange?> RemoveRuleAsync(string name, int line, long? handle, Action<string> failure) =>
@@ -470,7 +491,11 @@ public sealed class WmConnection : IAsyncDisposable
                 state?.BindingMode,
                 state?.Suspended ?? false,
                 Connected: true,
-                Contexts: state?.Contexts);
+                Contexts: state?.Contexts)
+            {
+                UndoDescription = snapshot.UndoOperation is { } op ? $"Undo {op} on workspace {here}" : null,
+                UndoRevision = snapshot.UndoRevision,
+            };
 
             var completions = new CompletionSources(
                 names,
@@ -513,7 +538,7 @@ public sealed class WmConnection : IAsyncDisposable
                 PaletteEntries.ForLayouts(layouts, focused?.Layout),
                 PaletteEntries.ForMonitors(monitors),
                 PaletteEntries.ForScratchpad(windows, here, names),
-                PaletteEntries.ForHelp(bindings, prefixes),
+                PaletteEntries.ForHelp(snapshot.ContextBindings is { } overlay ? bindings.Concat(overlay) : bindings, prefixes),
                 completions,
                 status,
 

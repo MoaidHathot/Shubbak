@@ -33,7 +33,8 @@ internal static class RuleCommand
         return action switch
         {
             "list" or "ls" => ListAsync(connect),
-            "add" => AddAsync(args, connect),
+            "add" => AddAsync(args, connect, preview: false),
+            "preview" => AddAsync(args, connect, preview: true),
             "remove" or "rm" => RemoveAsync(args, connect),
             "" => Task.FromResult(Missing()),
             _ => Task.FromResult(Unknown(action)),
@@ -43,14 +44,14 @@ internal static class RuleCommand
     private static int Missing()
     {
         Console.Error.WriteLine("shubbak: rule needs an action.");
-        Console.Error.WriteLine("hint: shubbak rule list | add | remove");
+        Console.Error.WriteLine("hint: shubbak rule list | add | preview | remove");
         return 1;
     }
 
     private static int Unknown(string action)
     {
         Console.Error.WriteLine($"shubbak: unknown rule action '{action}'.");
-        Console.Error.WriteLine("hint: list, add, remove");
+        Console.Error.WriteLine("hint: list, add, preview, remove");
         return 1;
     }
 
@@ -107,7 +108,7 @@ internal static class RuleCommand
     /// foreground window three seconds from now, which is "the thing I just clicked
     /// on" without a picker.
     /// </remarks>
-    private static async Task<int> AddAsync(string[] args, Func<Task<IpcClient>> connect)
+    private static async Task<int> AddAsync(string[] args, Func<Task<IpcClient>> connect, bool preview)
     {
         RuleAddArguments? parsed = RuleAddArguments.Parse(args.Skip(2).ToArray(), out string? problem);
 
@@ -181,10 +182,12 @@ internal static class RuleCommand
         if (parsed.Print)
         {
             Console.WriteLine(kdl);
-            return 0;
+            if (!preview) return 0;
         }
 
         await using IpcClient client = await connect().ConfigureAwait(false);
+
+        if (preview) return await Program.PrintInspectionAsync(client, InspectionReport.RuleMethod, kdl).ConfigureAwait(false);
 
         string payload = JsonSerializer.Serialize(
             new RuleAddition(kdl, subject, "the command line"), IpcJsonContext.Default.RuleAddition);

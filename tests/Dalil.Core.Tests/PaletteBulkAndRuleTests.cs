@@ -264,15 +264,19 @@ public sealed class PaletteBulkAndRuleTests
         // the one row in the palette that writes to a file somebody maintains by hand.
         IReadOnlyList<PaletteAction> actions = PaletteActions.ForRule("rules { }", 0x2A, complete: true);
 
-        Assert.Equal(["Add it to the config and reload", "Copy the rule", "Open the config"], actions.Select(a => a.Name));
+        Assert.Equal(["Add it to the config and reload", "Preview rule matches", "Copy the rule", "Open the config"], actions.Select(a => a.Name));
 
         PaletteAction add = actions[0];
         Assert.Equal("rules { }", add.Applies!.Kdl);
         Assert.Equal(0x2A, add.Applies.Handle);
         Assert.Equal(string.Empty, add.Command);
 
-        Assert.Equal("rules { }", actions[1].Copies);
-        Assert.Equal(PaletteEntries.BuiltinOpenConfig, actions[2].Command);
+        var preview = PaletteActions.AsEntries(actions)[1];
+        Assert.Equal(new InspectionQuery(InspectionKind.Rule, add.Applies.Kdl), preview.Inspection);
+        Assert.Null(preview.Applies);
+        Assert.Empty(preview.Command);
+        Assert.Equal("rules { }", actions[2].Copies);
+        Assert.Equal(PaletteEntries.BuiltinOpenConfig, actions[3].Command);
     }
 
     [Fact]

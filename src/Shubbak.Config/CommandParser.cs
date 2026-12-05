@@ -302,6 +302,17 @@ public static class CommandParser
                 command = new EqualiseCommand();
                 return true;
 
+            case "undo-layout":
+                if (rest.Length == 0) { command = new UndoLayoutCommand(); return true; }
+                if (rest is ["--if-edit", var token] && Guid.TryParseExact(token, "N", out Guid revision))
+                {
+                    command = new UndoLayoutCommand(revision);
+                    return true;
+                }
+                diagnostic = Diagnostic.Error("SHB0327", "Invalid undo-layout arguments.", span,
+                    "Use undo-layout alone, or --if-edit with the 32-digit edit token from a palette snapshot.");
+                return false;
+
             case "close":
                 command = new CloseWindowCommand();
                 return true;

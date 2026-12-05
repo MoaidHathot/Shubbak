@@ -77,7 +77,10 @@ public sealed record PaletteAction(
     RuleToAdd? Applies = null,
     RuleToRemove? Removes = null,
     long? Composes = null,
-    ScriptPrompt? Runs = null);
+    ScriptPrompt? Runs = null)
+{
+    public InspectionQuery Inspection { get; init; }
+}
 
 /// <summary>
 /// A question whose choices a program prints: which macro is asking, which of its
@@ -514,6 +517,8 @@ public static class PaletteActions
                 "Append the rule to shubbak.kdl, reload, and say what happened to the window",
                 string.Empty,
                 Applies: new RuleToAdd(rule, handle)));
+            actions.Add(new PaletteAction("Preview rule matches", "See which open windows match before adding the rule", "")
+                { Inspection = new(InspectionKind.Rule, rule) });
         }
 
         actions.Add(new PaletteAction(
@@ -878,7 +883,7 @@ public static class PaletteActions
                 Applies: action.Applies,
                 Removes: action.Removes,
                 Composes: action.Composes,
-                Runs: action.Runs));
+                Runs: action.Runs) { Inspection = action.Inspection });
         }
 
         return entries;

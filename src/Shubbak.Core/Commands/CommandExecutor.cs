@@ -156,10 +156,25 @@ public sealed class CommandExecutor
         _wm = windowManager ?? throw new ArgumentNullException(nameof(windowManager));
 
     /// <summary>Executes a single command.</summary>
-    public CommandOutcome Execute(WmCommand command)
+    public CommandOutcome Execute(WmCommand command, bool rememberLayout = true, long gesture = 0)
     {
         ArgumentNullException.ThrowIfNull(command);
 
+        if (!rememberLayout || command is not (MoveDirectionCommand or SwapDirectionCommand or ResizeCommand
+            or EqualiseCommand or SplitCommand or ToggleTilingDirectionCommand or SetLayoutCommand or CycleLayoutCommand
+            or SetMasterCountCommand)) return ExecuteCore(command);
+        var target = _wm.FocusedWindow;
+        var workspace = _wm.FocusedWorkspace;
+        if ((target is { IsTiled: false } && command is MoveDirectionCommand or ResizeCommand)
+            || !_wm.BeginLayoutEdit(workspace, gesture)) return ExecuteCore(command);
+        var result = ExecuteCore(command);
+        if (result.Succeeded && (target is null || target.Workspace == workspace))
+            _wm.CommitLayoutEdit(workspace!, command.Name, gesture);
+        return result;
+    }
+
+    private CommandOutcome ExecuteCore(WmCommand command)
+    {
         return command switch
         {
             FocusDirectionCommand c => new(_wm.FocusDirection(c.Direction)),
@@ -192,6 +207,7 @@ public sealed class CommandExecutor
 
             ResizeCommand c => new(_wm.Resize(c.Axis, c.Delta)),
             EqualiseCommand => new(_wm.EqualiseSiblings()),
+            UndoLayoutCommand c => new(_wm.UndoLayout(c.Expected)),
 
             ToggleTilingDirectionCommand => new(_wm.ToggleTilingDirection()),
             SplitCommand c => ExecuteWithLayout(c.Layout, _wm.Split),

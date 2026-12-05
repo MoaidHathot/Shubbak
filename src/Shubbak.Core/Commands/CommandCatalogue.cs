@@ -149,6 +149,7 @@ public static class CommandCatalogue
 
         Spec("resize", "Grow or shrink the focused window", [CommandArgument.Axis, CommandArgument.Amount]),
         Spec("equalise", "Give siblings an equal share", aliases: ["equalize"]),
+        Spec("undo-layout", "Undo the last layout edit on the focused workspace"),
         Spec("gaps", "Change the gaps between and around windows, by a signed amount or to a value", [CommandArgument.Amount]),
 
         Spec("split", "Split the container", [CommandArgument.LayoutName]),

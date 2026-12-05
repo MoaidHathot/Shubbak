@@ -219,7 +219,19 @@ public sealed record BindingInfo(
     string Key,
     string? Mode,
     IReadOnlyList<string> Commands,
-    bool RepeatsOnHold);
+    bool RepeatsOnHold)
+{
+    public string? Context { get; init; }
+}
+
+/// <summary>One labelled observation in a read-only, on-demand inspection.</summary>
+public sealed record InspectionLine(string Label, string Value);
+
+public sealed record InspectionReport(IReadOnlyList<InspectionLine> Lines)
+{
+    public const string ShortcutMethod = "explain-key";
+    public const string RuleMethod = "preview-rule";
+}
 
 /// <summary>
 /// Everything Shubbak knows about one window, as <c>inspect</c> answers it.
@@ -589,7 +601,12 @@ public sealed record PaletteSnapshot(
     IReadOnlyList<string> Layouts,
     IReadOnlyList<BindingInfo> Bindings,
     IReadOnlyList<ContextReport> Contexts,
-    IReadOnlyList<ArrangementInfo> Arrangements);
+    IReadOnlyList<ArrangementInfo> Arrangements)
+{
+    public string? UndoOperation { get; init; }
+    public Guid? UndoRevision { get; init; }
+    public IReadOnlyList<BindingInfo>? ContextBindings { get; init; }
+}
 
 /// <summary>
 /// Source-generated JSON serialisation for the IPC protocol.
@@ -616,6 +633,7 @@ public sealed record PaletteSnapshot(
 [JsonSerializable(typeof(StateSnapshot))]
 [JsonSerializable(typeof(PaletteSnapshot))]
 [JsonSerializable(typeof(WindowReport))]
+[JsonSerializable(typeof(InspectionReport))]
 [JsonSerializable(typeof(ManagedWindowReport))]
 [JsonSerializable(typeof(RuleReport))]
 [JsonSerializable(typeof(AppReport))]

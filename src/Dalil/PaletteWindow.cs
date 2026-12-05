@@ -125,7 +125,7 @@ public sealed class PaletteWindow : CompanionWindow
         IReadOnlyList<PaletteEntry> Entries,
         string? Whole = null,
         bool Confirms = false,
-        ScriptPrompt? Pending = null);
+        object? Pending = null);
 
     /// <summary>Lists opened from a row, innermost last.</summary>
     private readonly Stack<Overlay> _overlays = new();
@@ -211,7 +211,7 @@ public sealed class PaletteWindow : CompanionWindow
     /// <summary>
     /// Raised when a row's question is a program's to answer: the question, and the
     /// title of the frame waiting for it. The host runs the program off this thread and
-    /// hands the rows back through <see cref="ShowScriptChoices"/>.
+    /// hands the rows back through <see cref="ShowPendingChoices"/>.
     /// </summary>
     public event Action<ScriptPrompt, string>? ScriptRequested;
 
@@ -225,6 +225,8 @@ public sealed class PaletteWindow : CompanionWindow
     /// <see cref="ShowRuleChange"/> with the answer, which carries the undo.
     /// </remarks>
     public event Action<RuleToAdd, string>? ApplyRuleRequested;
+
+    public event Action<InspectionQuery, object>? InspectionRequested;
 
     /// <summary>Raised when a row asks for its rule to be taken out of the configuration file.</summary>
     public event Action<RuleToRemove, string>? RemoveRuleRequested;
@@ -832,7 +834,7 @@ public sealed class PaletteWindow : CompanionWindow
                 Explains: action.Explains, Expands: action.Expands,
                 Destructive: action.Destructive, Copies: action.Copies,
                 Applies: action.Applies, Removes: action.Removes, Composes: action.Composes,
-                Runs: action.Runs),
+                Runs: action.Runs) { Inspection = action.Inspection },
             selected.Entry.Primary);
     }
 
@@ -846,6 +848,11 @@ public sealed class PaletteWindow : CompanionWindow
     /// </remarks>
     private bool Act(PaletteEntry action, string leaf)
     {
+        if (action.Inspection.Kind != InspectionKind.None)
+        {
+            AskInspection(action.Inspection, Breadcrumb(leaf));
+            return true;
+        }
         if (action.Explains is { } handle)
         {
             ExplainRequested?.Invoke(handle, Breadcrumb(leaf));
@@ -913,7 +920,7 @@ public sealed class PaletteWindow : CompanionWindow
         Push(title, entries, whole: null, confirms: false);
 
     private void Push(
-        string title, IReadOnlyList<PaletteEntry> entries, string? whole, bool confirms, ScriptPrompt? pending = null)
+        string title, IReadOnlyList<PaletteEntry> entries, string? whole, bool confirms, object? pending = null)
     {
         if (entries.Count == 0) return;
 
@@ -943,12 +950,19 @@ public sealed class PaletteWindow : CompanionWindow
         ScriptRequested?.Invoke(question, title);
     }
 
+    private void AskInspection(InspectionQuery inspection, string title)
+    {
+        object token = new(); // Two successive requests for the same row are still different requests.
+        Push(title, [new("Reading the current desktop…", "", [], "")], whole: null, confirms: false, pending: token);
+        InspectionRequested?.Invoke(inspection, token);
+    }
+
     /// <summary>
     /// Replaces the waiting frame with what the program printed, if that frame is
     /// still the one on top; otherwise the answer is dropped, since the person has
     /// moved on.
     /// </summary>
-    public void ShowScriptChoices(ScriptPrompt question, IReadOnlyList<PaletteEntry> entries)
+    public void ShowPendingChoices(object question, IReadOnlyList<PaletteEntry> entries)
     {
         ArgumentNullException.ThrowIfNull(question);
         ArgumentNullException.ThrowIfNull(entries);
@@ -972,7 +986,7 @@ public sealed class PaletteWindow : CompanionWindow
     {
         ArgumentNullException.ThrowIfNull(question);
 
-        ShowScriptChoices(question, PaletteEntries.ScriptFailure(question, reason ?? "no reason was given"));
+        ShowPendingChoices(question, PaletteEntries.ScriptFailure(question, reason ?? "no reason was given"));
     }
 
     /// <summary>Asks whether something irreversible should really happen.</summary>
@@ -1329,6 +1343,10 @@ public sealed class PaletteWindow : CompanionWindow
                 // The report has to be fetched, so the palette stays open and the host
                 // pushes it when it arrives.
                 ExplainRequested?.Invoke(entry.Explains!.Value, Breadcrumb(entry.Primary));
+                return;
+
+            case PaletteChoice.ReadInspection:
+                AskInspection(entry.Inspection, Breadcrumb(entry.Primary));
                 return;
 
             case PaletteChoice.Expand:

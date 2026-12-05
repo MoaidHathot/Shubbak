@@ -100,7 +100,8 @@ Reports unknown commands with a suggestion, unknown keys, and — the one that c
 people out — **duplicate bindings**, naming the line that shadows yours. Every code it
 prints is in the [diagnostics catalogue](diagnostics.md).
 
-If the config is clean, watch the binding fire:
+If the config is clean, `shubbak explain-key alt+shift+q` (substitute your chord)
+shows which binding wins in the current mode and contexts. To watch it fire:
 
 ```
 shubbak log-level debug

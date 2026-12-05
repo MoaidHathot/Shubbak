@@ -78,6 +78,40 @@ public sealed class WindowManager
 {
     private readonly List<WmEvent> _pending = [];
     private readonly LayoutEngine _engine = new();
+    private LayoutCheckpoint? _editScratch;
+
+    internal bool BeginLayoutEdit(WorkspaceNode? workspace, long gesture = 0)
+    {
+        if (workspace is null || (gesture != 0 && workspace.Checkpoint?.Gesture == gesture)) return false;
+        (_editScratch ??= new()).Capture(workspace);
+        return true;
+    }
+
+    internal void CommitLayoutEdit(WorkspaceNode workspace, string operation, long gesture = 0)
+    {
+        var before = _editScratch!;
+        if (before.Matches(workspace, geometry: true)) return;
+        before.Operation = operation;
+        before.Gesture = gesture;
+        before.Revision = Guid.NewGuid();
+        _editScratch = workspace.Checkpoint;
+        workspace.Checkpoint = before;
+    }
+
+    public WmResult UndoLayout(Guid? expected = null)
+    {
+        if (FocusedWorkspace is not { Checkpoint.Operation: not null } workspace)
+            return Reject("undo-layout", "No layout edit to undo on the focused workspace.");
+        var saved = workspace.Checkpoint;
+        if (expected is { } revision && saved.Revision != revision)
+            return Reject("undo-layout", "The workspace or its last edit has changed; choose Undo again.");
+        bool restored = saved.Restore(workspace);
+        workspace.Checkpoint = null;
+        _editScratch = saved;
+        if (!restored) return Reject("undo-layout", "None of the recorded windows is still here.");
+        Emit(new LayoutChanged(workspace, workspace.Layout.Name));
+        return Complete();
+    }
 
     /// <summary>
     /// Counts focus changes, so windows can be ordered by how recently they had it.
@@ -1393,15 +1427,18 @@ public sealed class WindowManager
         if (DragResolver.Resolve(destination, window, x, y) is not { } drop)
             return Reject("drop", "Nothing under the cursor to drop onto.");
 
+        bool remember = destination == window.Workspace && BeginLayoutEdit(destination);
+        WmResult result;
         if (drop.Kind == DropKind.Swap)
         {
             TreeOps.Swap(window, drop.Target);
             Emit(new WindowMoved(window, window.Workspace, window.Workspace!));
 
-            return Complete();
+            result = Complete();
         }
-
-        return InsertBeside(window, drop);
+        else result = InsertBeside(window, drop);
+        if (remember && result.Succeeded) CommitLayoutEdit(destination, "drag");
+        return result;
     }
 
     /// <summary>
@@ -1493,6 +1530,8 @@ public sealed class WindowManager
             return Reject("resize", "Only tiling windows are resized by dragging.");
 
         Rect current = window.Rect;
+        var workspace = window.Workspace;
+        bool remember = BeginLayoutEdit(workspace);
         bool changed = false;
 
         if (Math.Abs(newRect.Width - current.Width) > 2)
@@ -1501,6 +1540,7 @@ public sealed class WindowManager
         if (Math.Abs(newRect.Height - current.Height) > 2)
             changed |= ApplyDragRatio(window, Axis.Vertical, newRect.Height);
 
+        if (remember && changed) CommitLayoutEdit(workspace!, "resize");
         return changed ? Complete() : Reject("resize", "The drag did not change any resizable axis.");
     }
 
@@ -1688,7 +1728,7 @@ public sealed class WindowManager
     /// that quietly rearranged nothing would leave the person pressing the key again.
     /// </para>
     /// </remarks>
-    public WmResult RestoreArrangement(Arrangement arrangement)
+    public WmResult RestoreArrangement(Arrangement arrangement, bool rememberLayout = true, long gesture = 0)
     {
         ArgumentNullException.ThrowIfNull(arrangement);
 
@@ -1741,6 +1781,7 @@ public sealed class WindowManager
 
         // Take the matched windows out first, letting the tree tidy what they leave,
         // then build the recorded shape from them and put it at the front.
+        bool remember = rememberLayout && BeginLayoutEdit(workspace, gesture);
         foreach (WindowNode window in placed.Values) TreeOps.Detach(window);
 
         List<(Node Node, double Ratio)> rebuilt = [];
@@ -1780,6 +1821,8 @@ public sealed class WindowManager
         }
 
         workspace.SetRatios(ratios);
+
+        if (remember) CommitLayoutEdit(workspace, "restore arrangement", gesture);
 
         Emit(new LayoutChanged(workspace, workspace.Layout.Name));
         Emit(new ArrangementRestored(arrangement.Name, workspace.Name, placed.Count, missing, kept));

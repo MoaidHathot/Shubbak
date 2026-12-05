@@ -44,6 +44,32 @@ public sealed class ConfigLoader
 {
     private readonly List<Diagnostic> _diagnostics = [];
 
+    /// <summary>Read a proposed rule against the loaded app definitions without loading or editing another config.</summary>
+    public static IReadOnlyList<WindowRule> ReadRuleFragment(string text, IReadOnlyDictionary<string, AppDefinition> apps,
+        out IReadOnlyList<Diagnostic> diagnostics, out string? refusal)
+    {
+        var parsed = KdlParser.Parse(text);
+        diagnostics = parsed.Diagnostics;
+        refusal = parsed.HasErrors ? "The rule does not parse." : null;
+        if (refusal is not null) return [];
+        refusal = ConfigEditor.CheckRuleBlock(parsed.Document, out bool bare, out int count);
+        if (refusal is not null) return [];
+        if (count > 32) { refusal = "Preview at most 32 rules at a time."; return []; }
+        var loader = new ConfigLoader();
+        List<WindowRule> rules = new(count);
+        var nodes = bare ? parsed.Document.Nodes : parsed.Document.Nodes.SelectMany(n => n.Children);
+        int ordinal = 0;
+        foreach (var node in nodes)
+            if (loader.ParseRule(node, ++ordinal, apps) is { } rule) rules.Add(rule);
+        diagnostics = loader._diagnostics;
+        if (rules.Count != count || diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error))
+        {
+            refusal = "The rule would not load.";
+            return [];
+        }
+        return rules;
+    }
+
     /// <summary>Loads config from KDL source text.</summary>
     public static ConfigLoadResult Load(string source)
     {
@@ -1152,7 +1178,7 @@ public sealed class ConfigLoader
             return null;
         }
 
-        List<WmCommand> commands = ParseCommandBlock(node, substitutions);
+        List<WmCommand> commands = ParseCommandBlock(node, substitutions, true, out string? commandText);
 
         if (commands.Count == 0 && !allowEmpty)
         {
@@ -1211,7 +1237,7 @@ public sealed class ConfigLoader
                 "A binding takes repeat=#true or #false, and release=#true or #false."));
         }
 
-        return new Keybinding(key, commands, node.Span, repeat, release);
+        return new Keybinding(key, commands, node.Span, repeat, release) { CommandText = commandText };
     }
 
     /// <summary>
@@ -1224,9 +1250,15 @@ public sealed class ConfigLoader
     /// argument that is wrong.
     /// </remarks>
     private List<WmCommand> ParseCommandBlock(
-        KdlNode node, IReadOnlyDictionary<string, string>? substitutions)
+        KdlNode node, IReadOnlyDictionary<string, string>? substitutions) =>
+        ParseCommandBlock(node, substitutions, false, out _);
+
+    private List<WmCommand> ParseCommandBlock(KdlNode node, IReadOnlyDictionary<string, string>? substitutions,
+        bool describe, out string? description)
     {
         List<WmCommand> commands = [];
+        description = null;
+        System.Text.StringBuilder? multiple = null;
 
         foreach (KdlNode child in node.Children)
         {
@@ -1244,6 +1276,11 @@ public sealed class ConfigLoader
                     out WmCommand? command, out Diagnostic? error))
             {
                 commands.Add(command!);
+                if (describe)
+                {
+                    if (description is null) description = display;
+                    else (multiple ??= new(description)).Append("; ").Append(display);
+                }
             }
             else
             {
@@ -1251,6 +1288,7 @@ public sealed class ConfigLoader
             }
         }
 
+        if (multiple is not null) description = multiple.ToString();
         return commands;
     }
 
