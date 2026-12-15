@@ -421,12 +421,15 @@ public static class TajConfigLoader
     private static readonly string[] KnownProfileKeys =
     [
         "extends", "edge", "height", "background", "foreground", "font", "font-size", "padding", "zone",
-        "backdrop", "margin", "radius", "border",
+        "backdrop", "margin", "radius", "border", "inset",
     ];
 
     /// <summary>What may appear inside a <c>zone</c>: its settings, and the widgets.</summary>
     private static readonly string[] KnownZoneKeys =
-        ["justify", "grow", "gap", "workspaces", "spacer", "text", "icon", "sparkline", "meter", "layout"];
+    [
+        "justify", "grow", "gap", "background", "radius", "border", "padding",
+        "workspaces", "spacer", "text", "icon", "sparkline", "meter", "layout", "group",
+    ];
 
     /// <summary>Styling every widget accepts, whatever kind it is.</summary>
     /// <remarks>
@@ -449,7 +452,7 @@ public static class TajConfigLoader
     private static readonly string[] KnownSpacerKeys = [.. CommonWidgetKeys, "width", "grow"];
 
     private static readonly string[] KnownTextKeys =
-        [.. CommonWidgetKeys, .. PointerActions.Keys, "template", "when", "hover-background", "hover-colour", "hover-color"];
+        [.. CommonWidgetKeys, .. PointerActions.Keys, "template", "when", "hover-background", "hover-colour", "hover-color", "padding"];
 
     /// <summary>What an <c>icon</c> widget accepts: where the picture comes from, and how big.</summary>
     private static readonly string[] KnownIconKeys =
@@ -480,10 +483,46 @@ public static class TajConfigLoader
     private static readonly string[] KnownConditionKeys =
         ["value", "not", "above", "below", "of", "font", "font-size", "bold", "italic", "colour", "color", "background"];
 
+    /// <summary>What a <c>group</c> accepts: its own pill and gestures, and the widgets inside it.</summary>
+    private static readonly string[] KnownGroupKeys =
+    [
+        .. CommonWidgetKeys, .. PointerActions.Keys,
+        "gap", "padding", "when", "hover-background",
+        "text", "icon", "sparkline", "meter", "layout", "spacer", "group",
+    ];
+
     private static readonly string[] KnownSourceKeys =
         ["kind", "format", "command", "interval", "timezone", "culture", "signal", "history"];
 
     private static readonly string[] KnownBarRuleKeys = ["use", "workspace", "monitor", "context"];
+
+    /// <summary>The widget nodes of one kind in a zone, including those inside its groups, however deep.</summary>
+    private static IEnumerable<KdlNode> WidgetNodes(KdlNode container, string name)
+    {
+        foreach (KdlNode child in container.Children)
+        {
+            if (child.Name == name) yield return child;
+
+            if (child.Name == "group")
+            {
+                foreach (KdlNode nested in WidgetNodes(child, name)) yield return nested;
+            }
+        }
+    }
+
+    /// <summary>Every widget, and every widget inside a group, however deep.</summary>
+    private static IEnumerable<IWidget> Flatten(IEnumerable<IWidget> widgets)
+    {
+        foreach (IWidget widget in widgets)
+        {
+            yield return widget;
+
+            if (widget is GroupWidget group)
+            {
+                foreach (IWidget inner in Flatten(group.Children)) yield return inner;
+            }
+        }
+    }
 
     /// <summary>
     /// Reports a <c>{{ context.x }}</c> or <c>when of="context.x"</c> that names a context
@@ -503,7 +542,7 @@ public static class TajConfigLoader
         {
             foreach (KdlNode zone in profile.ChildrenNamed("zone"))
             {
-                foreach (KdlNode widget in zone.ChildrenNamed("text"))
+                foreach (KdlNode widget in WidgetNodes(zone, "text"))
                 {
                     if ((SettingText(widget, "template") ?? widget.Argument(0)?.AsString()) is { } template)
                     {
@@ -512,6 +551,15 @@ public static class TajConfigLoader
                     }
 
                     foreach (KdlNode condition in widget.ChildrenNamed("when"))
+                    {
+                        if (Setting(condition, "of") is { } of) Check(of.AsString(), of.Span);
+                    }
+                }
+
+                // A group's own conditions name their sources the same way.
+                foreach (KdlNode group in WidgetNodes(zone, "group"))
+                {
+                    foreach (KdlNode condition in group.ChildrenNamed("when"))
                     {
                         if (Setting(condition, "of") is { } of) Check(of.AsString(), of.Span);
                     }
@@ -559,7 +607,7 @@ public static class TajConfigLoader
 
         if (histories.Count == 0) return;
 
-        foreach (SparklineWidget sparkline in profiles.SelectMany(p => p.Zones).SelectMany(z => z.Widgets).OfType<SparklineWidget>())
+        foreach (SparklineWidget sparkline in Flatten(profiles.SelectMany(p => p.Zones).SelectMany(z => z.Widgets)).OfType<SparklineWidget>())
         {
             if (sparkline.Points is not null) continue;
 
@@ -577,7 +625,7 @@ public static class TajConfigLoader
         {
             foreach (KdlNode zone in profile.ChildrenNamed("zone"))
             {
-                foreach (KdlNode widget in zone.ChildrenNamed("sparkline"))
+                foreach (KdlNode widget in WidgetNodes(zone, "sparkline"))
                 {
                     KdlValue? written = Setting(widget, "source") ?? widget.Argument(0);
                     if (written is null) continue;
@@ -635,6 +683,7 @@ public static class TajConfigLoader
         "sparkline" => KnownSparklineKeys,
         "meter" => KnownMeterKeys,
         "layout" => KnownLayoutKeys,
+        "group" => KnownGroupKeys,
         _ => null,
     };
 
@@ -754,7 +803,13 @@ public static class TajConfigLoader
 
         int height = SettingInt(node, "height") ?? parent?.Height ?? 26;
 
-        Colour background = ParseColour(SettingText(node, "background"))
+        // What is written replaces what is inherited whole: a colour written here also
+        // replaces the parent's gradient, and a gradient its colour. Inheriting the half
+        // that was not mentioned would draw a gradient nobody wrote for this profile.
+        Paint? writtenBackground = ParsePaint(SettingText(node, "background"));
+        Paint? writtenBorder = ParsePaint(SettingText(node, "border"));
+
+        Colour background = writtenBackground?.Colour
             ?? parent?.Background
             ?? new Colour(0x1E, 0x1E, 0x2E);
 
@@ -804,17 +859,20 @@ public static class TajConfigLoader
         }
 
         int padding = SettingInt(node, "padding") ?? inherited.Padding;
+        int inset = Inset(node, height, parent, diagnostics);
 
         // Recorded so a profile extending this one inherits what was resolved here,
         // rather than what was written here - inheritance should chain.
         inheritedText[name] = new ProfileText(foreground, font, padding);
 
-        return new BarProfile(name, edge, height, background, Edges.Symmetric(padding, 0), zones)
+        return new BarProfile(name, edge, height, background, Edges.Symmetric(padding, inset), zones)
         {
             Backdrop = ParseBackdrop(node, diagnostics) ?? parent?.Backdrop ?? BarBackdrop.None,
             Margin = NonNegative(node, "margin", diagnostics) ?? parent?.Margin ?? 0,
             Radius = NonNegative(node, "radius", diagnostics) ?? parent?.Radius ?? 0,
-            Border = ParseColour(SettingText(node, "border")) ?? parent?.Border ?? Colour.Transparent,
+            Border = writtenBorder?.Colour ?? parent?.Border ?? Colour.Transparent,
+            BackgroundGradient = writtenBackground is { } ownBackground ? ownBackground.Gradient : parent?.BackgroundGradient,
+            BorderGradient = writtenBorder is { } ownBorder ? ownBorder.Gradient : parent?.BorderGradient,
         };
     }
 
@@ -847,6 +905,33 @@ public static class TajConfigLoader
 
                 return null;
         }
+    }
+
+    /// <summary>
+    /// Reads <c>inset</c>: the room above and below the widgets, inherited when not written.
+    /// </summary>
+    /// <remarks>
+    /// An inset that leaves no band between its two halves is reported and dropped
+    /// rather than honoured. Every widget would be laid out in no height at all, and the
+    /// bar would draw its text with no pill behind anything - which reads as the setting
+    /// doing something strange, not as a number that was too big.
+    /// </remarks>
+    private static int Inset(KdlNode node, int height, BarProfile? parent, List<Diagnostic> diagnostics)
+    {
+        int inset = NonNegative(node, "inset", diagnostics) ?? parent?.Padding.Top ?? 0;
+
+        if (inset > 0 && inset * 2 >= height)
+        {
+            diagnostics.Add(Diagnostic.Warning(
+                "TAJ0043",
+                $"'inset' is {inset}, which leaves no room for the widgets in a bar {height} high; they are not inset.",
+                Setting(node, "inset")?.Span ?? node.Span,
+                $"Write an inset under half the height, such as inset {Math.Max(1, height / 6)}."));
+
+            return 0;
+        }
+
+        return inset;
     }
 
     /// <summary>Reads a pixel measure that cannot sensibly be negative.</summary>
@@ -905,6 +990,25 @@ public static class TajConfigLoader
         double grow = SettingDouble(node, "grow") ?? 0;
         int gap = SettingInt(node, "gap") ?? 6;
 
+        // An island: one pill behind the whole zone, so a group of readouts can read as
+        // a group without a background on each. Nothing by default.
+        WarnAboutBadColours(node, $"zone '{id}'", diagnostics);
+
+        Paint? islandBorder = ParsePaint(SettingText(node, "border"));
+        Paint? islandBackground = ParsePaint(SettingText(node, "background"));
+
+        VisualStyle island = VisualStyle.Default with
+        {
+            Background = islandBackground?.Colour ?? Colour.Transparent,
+            Gradient = islandBackground?.Gradient,
+            CornerRadius = NonNegative(node, "radius", diagnostics) ?? 0,
+            BorderColour = islandBorder?.Colour ?? Colour.Transparent,
+            BorderGradient = islandBorder?.Gradient,
+            BorderWidth = islandBorder is null ? 0 : 1,
+        };
+
+        int islandPadding = NonNegative(node, "padding", diagnostics) ?? 0;
+
         List<IWidget> widgets = [];
 
         foreach (KdlNode widgetNode in node.Children)
@@ -913,7 +1017,7 @@ public static class TajConfigLoader
             if (widget is not null) widgets.Add(widget);
         }
 
-        return new BarZone(id, justify, grow, gap, widgets);
+        return new BarZone(id, justify, grow, gap, widgets) { Style = island, Padding = islandPadding };
     }
 
     /// <summary>
@@ -1028,10 +1132,11 @@ public static class TajConfigLoader
                 Foreground =
                     ParseColour(SettingText(child, "colour") ?? SettingText(child, "color"))
                     ?? baseStyle.Foreground,
-                Background =
-                    ParseColour(SettingText(child, "background")) ?? baseStyle.Background,
                 Font = font,
             };
+
+            // A background restated here replaces the widget's whole, gradient and all.
+            if (ParsePaint(SettingText(child, "background")) is { } background) style = Painted(style, background);
 
             conditions.Add(new WidgetCondition(
                 value ?? string.Empty,
@@ -1091,10 +1196,13 @@ public static class TajConfigLoader
             Italic = SettingBool(node, "italic") ?? font.Italic,
         };
 
+        Paint? background = ParsePaint(SettingText(node, "background"));
+
         var style = VisualStyle.Default with
         {
             Foreground = ParseColour(SettingText(node, "colour") ?? SettingText(node, "color")) ?? foreground,
-            Background = ParseColour(SettingText(node, "background")) ?? Colour.Transparent,
+            Background = background?.Colour ?? Colour.Transparent,
+            Gradient = background?.Gradient,
             Font = widgetFont,
             CornerRadius = SettingInt(node, "radius") ?? 0,
         };
@@ -1116,10 +1224,10 @@ public static class TajConfigLoader
         {
             case "workspaces":
             {
-                VisualStyle activeStyle = style with
+                VisualStyle activeStyle = Painted(
+                    style,
+                    ParsePaint(SettingText(node, "active-background")) ?? new Paint(new Colour(0x8D, 0xBC, 0xFF), null)) with
                 {
-                    Background = ParseColour(SettingText(node, "active-background"))
-                        ?? new Colour(0x8D, 0xBC, 0xFF),
                     Foreground = ParseColour(SettingText(node, "active-colour")
                         ?? SettingText(node, "active-color"))
                         ?? new Colour(0x1E, 0x1E, 0x2E),
@@ -1132,14 +1240,13 @@ public static class TajConfigLoader
                 Colour? focusedColour = ParseColour(
                     SettingText(node, "focused-colour") ?? SettingText(node, "focused-color"));
 
-                Colour? focusedBackground = ParseColour(SettingText(node, "focused-background"));
+                Paint? focusedBackground = ParsePaint(SettingText(node, "focused-background"));
 
                 VisualStyle? focusedStyle = focusedColour is null && focusedBackground is null
                     ? null
-                    : activeStyle with
+                    : (focusedBackground is { } focusedPaint ? Painted(activeStyle, focusedPaint) : activeStyle) with
                     {
                         Foreground = focusedColour ?? activeStyle.Foreground,
-                        Background = focusedBackground ?? activeStyle.Background,
                     };
 
                 return new WorkspacesWidget(id)
@@ -1153,13 +1260,13 @@ public static class TajConfigLoader
                             ?? SettingText(node, "empty-color"))
                             ?? style.Foreground.WithAlpha(110),
                     },
-                    HoverStyle = style with
+                    HoverStyle = Painted(
+                        style,
+                        ParsePaint(SettingText(node, "hover-background")) ?? new Paint(Hover.Faint, null)) with
                     {
                         Foreground = ParseColour(SettingText(node, "hover-colour")
                             ?? SettingText(node, "hover-color"))
                             ?? style.Foreground,
-                        Background = ParseColour(SettingText(node, "hover-background"))
-                            ?? new Colour(0xFF, 0xFF, 0xFF, 0x1A),
                         CornerRadius = SettingInt(node, "radius") ?? 4,
                     },
                     HideEmpty = SettingBool(node, "hide-empty") ?? false,
@@ -1186,7 +1293,7 @@ public static class TajConfigLoader
                 }
 
                 PointerActions actions = ParsePointerActions(node, id, diagnostics);
-                Colour? hoverBackground = ParseColour(SettingText(node, "hover-background"));
+                Paint? hoverBackground = ParsePaint(SettingText(node, "hover-background"));
                 Colour? hoverForeground = ParseColour(SettingText(node, "hover-colour") ?? SettingText(node, "hover-color"));
 
                 // A hover on something that cannot be clicked would claim it can be.
@@ -1199,7 +1306,12 @@ public static class TajConfigLoader
                         "Add on-click=\"...\" to make it a control, or drop the hover settings."));
                 }
 
-                return new TemplateWidget(id, template, style, box)
+                // The room either side of the text, which is also the pill's: six unless
+                // said. Less inside a group, where the picture beside it already has room
+                // of its own and the gap between a logo and its name was twice the edge.
+                Edges padding = Edges.Symmetric(NonNegative(node, "padding", diagnostics) ?? 6, 0);
+
+                return new TemplateWidget(id, template, style, box with { Padding = padding })
                 {
                     Actions = actions,
                     Conditions = ParseConditions(node, style, widgetFont, diagnostics),
@@ -1207,7 +1319,8 @@ public static class TajConfigLoader
                         ? null
                         : VisualStyle.Default with
                         {
-                            Background = hoverBackground ?? Colour.Transparent,
+                            Background = hoverBackground?.Colour ?? Colour.Transparent,
+                            Gradient = hoverBackground?.Gradient,
                             Foreground = hoverForeground ?? Colour.Transparent,
                         },
                 };
@@ -1231,7 +1344,6 @@ public static class TajConfigLoader
                 }
 
                 PointerActions actions = ParsePointerActions(node, id, diagnostics);
-                Colour? hoverBackground = ParseColour(SettingText(node, "hover-background"));
 
                 // A picture has no text colour; a colour written on it is the one
                 // thing here that would silently do nothing.
@@ -1249,9 +1361,7 @@ public static class TajConfigLoader
                 return new IconWidget(id, source, size, style, box with { Padding = Edges.All(4) })
                 {
                     Actions = actions,
-                    HoverStyle = hoverBackground is null
-                        ? null
-                        : VisualStyle.Default with { Background = hoverBackground.Value },
+                    HoverStyle = WrittenHover(node),
                 };
             }
 
@@ -1267,7 +1377,6 @@ public static class TajConfigLoader
                 (double? floor, double? ceiling) = Range(node, diagnostics);
 
                 PointerActions actions = ParsePointerActions(node, id, diagnostics);
-                Colour? hoverBackground = ParseColour(SettingText(node, "hover-background"));
 
                 // The line is drawn in `colour` and the wash under it in `fill`, both
                 // transparent-aware, so a graph may be a line, a mass, or both.
@@ -1280,9 +1389,7 @@ public static class TajConfigLoader
                     Points = Positive(node, "points", diagnostics),
                     Actions = actions,
                     Conditions = ParseConditions(node, style, widgetFont, diagnostics),
-                    HoverStyle = hoverBackground is null
-                        ? null
-                        : VisualStyle.Default with { Background = hoverBackground.Value },
+                    HoverStyle = WrittenHover(node),
                 };
             }
 
@@ -1312,13 +1419,11 @@ public static class TajConfigLoader
                 (double? floor, double? ceiling) = Range(node, diagnostics);
 
                 PointerActions actions = ParsePointerActions(node, id, diagnostics);
-                Colour? hoverBackground = ParseColour(SettingText(node, "hover-background"));
 
                 // The fill is `colour` and the track `background`, with a faint track
                 // when none is written so the level has something to be a level of.
-                var meterStyle = style with
+                var meterStyle = (style.HasBackground ? style : style with { Background = new Colour(0xFF, 0xFF, 0xFF, 0x1A) }) with
                 {
-                    Background = ParseColour(SettingText(node, "background")) ?? new Colour(0xFF, 0xFF, 0xFF, 0x1A),
                     CornerRadius = SettingInt(node, "radius") ?? 3,
                 };
 
@@ -1337,9 +1442,7 @@ public static class TajConfigLoader
                     Box = box with { Padding = default },
                     Actions = actions,
                     Conditions = ParseConditions(node, style, widgetFont, diagnostics),
-                    HoverStyle = hoverBackground is null
-                        ? null
-                        : VisualStyle.Default with { Background = hoverBackground.Value },
+                    HoverStyle = WrittenHover(node),
                 };
             }
 
@@ -1353,7 +1456,6 @@ public static class TajConfigLoader
                 int height = Positive(node, "height", diagnostics) ?? size;
 
                 PointerActions actions = ParsePointerActions(node, id, diagnostics);
-                Colour? hoverBackground = ParseColour(SettingText(node, "hover-background"));
                 int? panes = ParsePanes(node, diagnostics);
 
                 // Padded evenly, as an icon is, so the pill a clickable one gains on
@@ -1366,15 +1468,61 @@ public static class TajConfigLoader
                     MainColour = ParseColour(SettingText(node, "main-colour") ?? SettingText(node, "main-color")),
                     Actions = actions,
                     Conditions = ParseConditions(node, style, widgetFont, diagnostics),
-                    HoverStyle = hoverBackground is null
-                        ? null
-                        : VisualStyle.Default with { Background = hoverBackground.Value },
+                    HoverStyle = WrittenHover(node),
                 };
 
                 // Only when written and usable, so the widget's own default stands otherwise.
                 if (ParseMinPanes(node, panes, diagnostics) is { } minPanes) widget.MinPanes = minPanes;
 
                 return widget;
+            }
+
+            case "group":
+            {
+                // The widgets inside take the group's colour and font as theirs, as a
+                // profile's are taken by its widgets, unless they write their own.
+                List<IWidget> children = [];
+
+                foreach (KdlNode child in node.Children)
+                {
+                    if (child.Name == "when") continue;
+                    if (ParseWidget(child, style.Foreground, widgetFont, diagnostics) is { } widget) children.Add(widget);
+                }
+
+                if (children.Count == 0)
+                {
+                    diagnostics.Add(Diagnostic.Warning(
+                        "TAJ0044",
+                        $"Group '{id}' holds no widgets; it will never show.",
+                        node.Span,
+                        "Put the widgets it groups inside it: group { icon ...; text ... }."));
+                }
+
+                // A group shows no text of its own, so a condition that names no source
+                // would compare against nothing at all - and `when not=` would then hold
+                // for ever, which is worse than never.
+                foreach (KdlNode condition in node.ChildrenNamed("when"))
+                {
+                    if (Setting(condition, "of") is not null) continue;
+
+                    diagnostics.Add(Diagnostic.Warning(
+                        "TAJ0045",
+                        $"A 'when' block on group '{id}' names no source; a group has no text of its own to match.",
+                        condition.Span,
+                        "Name what it tests: when of=\"agent.state\" value=\"blocked\" background=\"#f9e2af33\"."));
+                }
+
+                return new GroupWidget(
+                    id,
+                    children,
+                    style,
+                    box with { Padding = Edges.Symmetric(NonNegative(node, "padding", diagnostics) ?? 0, 0) })
+                {
+                    Gap = NonNegative(node, "gap", diagnostics) ?? 0,
+                    Actions = ParsePointerActions(node, id, diagnostics),
+                    Conditions = [.. ParseConditions(node, style, widgetFont, diagnostics).Where(c => c.Source is not null)],
+                    HoverStyle = WrittenHover(node),
+                };
             }
 
             default:
@@ -1516,6 +1664,25 @@ public static class TajConfigLoader
     private static Colour? ParseColour(string? text) =>
         Colour.TryParse(text, out Colour colour) ? colour : null;
 
+    /// <summary>A background or a border as written: one colour, or a gradient.</summary>
+    /// <param name="Colour">The colour, or the gradient's average standing in for it.</param>
+    /// <param name="Gradient">The gradient, or null for one colour.</param>
+    private readonly record struct Paint(Colour Colour, Gradient? Gradient);
+
+    /// <summary>Reads a background or a border: a colour first, then two or more of them as a gradient.</summary>
+    private static Paint? ParsePaint(string? text) =>
+        Colour.TryParse(text, out Colour colour) ? new Paint(colour, null)
+        : Gradient.TryParse(text, out Gradient? gradient) ? new Paint(gradient!.Average, gradient)
+        : null;
+
+    /// <summary>A style with its background replaced by what was written, gradient and all.</summary>
+    private static VisualStyle Painted(VisualStyle style, Paint paint) =>
+        style with { Background = paint.Colour, Gradient = paint.Gradient };
+
+    /// <summary>The <c>hover-background</c> written on a widget, as the style its hover is drawn from; null when none is.</summary>
+    private static VisualStyle? WrittenHover(KdlNode node) =>
+        ParsePaint(SettingText(node, "hover-background")) is { } paint ? Painted(VisualStyle.Default, paint) : null;
+
     /// <summary>Every setting on a node that is a colour, wherever it appears.</summary>
     private static readonly string[] ColourKeys =
     [
@@ -1527,6 +1694,10 @@ public static class TajConfigLoader
         "hover-background", "hover-colour", "hover-color",
     ];
 
+    /// <summary>The colour settings that may be a gradient instead: every background, and a bar's or a zone's border.</summary>
+    private static readonly string[] PaintKeys =
+        ["background", "border", "active-background", "focused-background", "hover-background"];
+
     /// <summary>
     /// Says so for a colour that was written and could not be read.
     /// </summary>
@@ -1535,6 +1706,8 @@ public static class TajConfigLoader
     /// not parse, which is the right behaviour and the wrong silence: `#12345`,
     /// `red`, `accent 400%` all produced a bar in the default colours and a clean
     /// `check-config`, and a mistyped colour is the commonest slip a bar config has.
+    /// A gradient is read wherever one may be drawn, and is still a mistake on a text
+    /// colour, where nothing would draw it.
     /// </remarks>
     private static void WarnAboutBadColours(KdlNode node, string where, List<Diagnostic> diagnostics)
     {
@@ -1543,14 +1716,17 @@ public static class TajConfigLoader
             if (Setting(node, key) is not { } value) continue;
 
             string text = value.AsString();
+            bool paint = PaintKeys.Contains(key);
 
-            if (text.Length == 0 || Colour.TryParse(text, out _)) continue;
+            if (text.Length == 0 || Colour.TryParse(text, out _) || (paint && Gradient.TryParse(text, out _))) continue;
 
             diagnostics.Add(Diagnostic.Warning(
                 "TAJ0031",
                 $"'{key}' on {where} is \"{text}\", which is not a colour; the default is used.",
                 value.Span,
-                "Colours are #rgb, #rrggbb, #rrggbbaa, or accent, each optionally followed by an opacity such as 40%."));
+                paint
+                    ? "Colours are #rgb, #rrggbb, #rrggbbaa, or accent, each optionally followed by an opacity such as 40%. Two or more, optionally after horizontal or vertical, are a gradient."
+                    : "Colours are #rgb, #rrggbb, #rrggbbaa, or accent, each optionally followed by an opacity such as 40%."));
         }
     }
 

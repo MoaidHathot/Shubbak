@@ -762,14 +762,32 @@ bar {
         //   margin 8
         //   radius 8
         //
+        // `inset` is the room above and below the widgets, so a pill - the active
+        // workspace, a hover, a warning - floats inside the bar rather than running
+        // from edge to edge. A click in that room still lands on the widget it is
+        // over, so the target does not shrink with the pill:
+        //
+        //   inset 4
+        //
         // All of these inherit through `extends`.
         //
         // Anywhere a colour goes, `accent` is the colour Windows is set to, and any
         // colour may be followed by an opacity - `accent 40%` is a translucent
         // accent pill. The bar follows a change of accent as the title bars do.
+        //
+        // Any background, and the bar's border, may also be a gradient: two or more
+        // colours, left to right, or top to bottom with `vertical` in front. A
+        // colour repeated holds its place, so this one only starts to glow in its
+        // last third:
+        //
+        //   background "vertical #1e1e2e #1e1e2e #1e1e2e #2b2445"
+        //   border "#cba6f700 #cba6f7 #cba6f700"   // a line that fades at both ends
 
         // Zones are flex containers. Three is a convention, not a limit - add as
-        // many as you like, each with its own alignment and growth.
+        // many as you like, each with its own alignment and growth. A zone with a
+        // `background` is an island: one pill behind all its widgets, shaped by
+        // `radius`, `border` and `padding` (the room at its two ends), and not drawn
+        // at all while every widget in it is hidden.
         zone "left" justify="start" gap=4 {
             // hide-empty leaves out workspaces with no windows, except the active
             // one - which is kept so a freshly switched-to workspace still shows.

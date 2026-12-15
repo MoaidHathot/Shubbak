@@ -52,7 +52,10 @@ public enum BarBackdrop
 /// Bar background colour. Alpha is honoured: a translucent colour makes a
 /// translucent bar, through which the <see cref="Backdrop"/> or the desktop shows.
 /// </param>
-/// <param name="Padding">Space inside the bar.</param>
+/// <param name="Padding">
+/// Space inside the bar: <c>padding</c> at its two ends, and <c>inset</c> above and below
+/// the widgets, so a pill can float inside the bar rather than run from edge to edge.
+/// </param>
 /// <param name="Zones">
 /// Top-level regions, laid out left to right. Three is only a convention; a profile
 /// may declare as many as it likes, each with its own alignment and growth.
@@ -96,6 +99,16 @@ public sealed record BarProfile(
     /// </remarks>
     public Colour Border { get; init; } = Colour.Transparent;
 
+    /// <summary>The background as a gradient, or null for the plain <see cref="BarProfile.Background"/>.</summary>
+    /// <remarks>
+    /// <see cref="BarProfile.Background"/> holds the gradient's average alongside it, which is the
+    /// colour that decides whether the backdrop comes out dark or light.
+    /// </remarks>
+    public Gradient? BackgroundGradient { get; init; }
+
+    /// <summary>The border as a gradient, or null for the plain <see cref="Border"/>.</summary>
+    public Gradient? BorderGradient { get; init; }
+
     /// <summary>Whether the bar is inset from the monitor edges rather than docked to them.</summary>
     public bool IsFloating => Margin > 0;
 
@@ -110,9 +123,11 @@ public sealed record BarProfile(
     public VisualStyle SurfaceStyle => VisualStyle.Default with
     {
         Background = Background,
+        Gradient = BackgroundGradient,
         CornerRadius = Math.Max(0, Radius),
         BorderColour = Border,
-        BorderWidth = Border.IsTransparent ? 0 : 1,
+        BorderGradient = BorderGradient,
+        BorderWidth = Border.IsTransparent && BorderGradient is null ? 0 : 1,
         BorderSides = IsFloating
             ? BorderSides.All
             : Edge == BarEdge.Top ? BorderSides.Bottom : BorderSides.Top,
@@ -130,7 +145,24 @@ public sealed record BarZone(
     JustifyContent Justify,
     double Grow,
     int Gap,
-    IReadOnlyList<IWidget> Widgets);
+    IReadOnlyList<IWidget> Widgets)
+{
+    /// <summary>
+    /// What is drawn behind the zone's widgets: nothing, unless the zone is an island.
+    /// </summary>
+    /// <remarks>
+    /// A <c>background</c>, <c>radius</c> and <c>border</c> on a zone make it one pill
+    /// that groups its widgets - the clock and the things beside it, say - rather than
+    /// a background on each of them.
+    /// </remarks>
+    public VisualStyle Style { get; init; } = VisualStyle.Default;
+
+    /// <summary>Room inside the island at either end, in device-independent pixels.</summary>
+    public int Padding { get; init; }
+
+    /// <summary>Whether the zone draws anything of its own.</summary>
+    public bool IsIsland => Style.HasBackground || Style.HasBorder;
+}
 
 /// <summary>
 /// Builds a bar's visual tree and keeps it in step with its sources.
@@ -438,10 +470,50 @@ public sealed class BarModel : IDisposable
                 }
             }
 
+            // An island is drawn around something or not at all. A zone whose widgets
+            // are all hidden keeps its place - a growing one still holds its neighbours
+            // apart - but an empty pill with padding where the readouts were would look
+            // like a rendering fault, which is why a hidden widget leaves no box either.
+            if (zone.IsIsland && AnyVisible(container.Children))
+            {
+                container.Style = zone.Style;
+                container.Box = container.Box with { Padding = Edges.Symmetric(zone.Padding, 0) };
+            }
+
             root.Add(container);
         }
 
         return root;
+    }
+
+    private static bool AnyVisible(List<VisualNode> nodes)
+    {
+        foreach (VisualNode node in nodes)
+            if (node.Visible) return true;
+
+        return false;
+    }
+
+    /// <summary>
+    /// The node a point lands on, in a bar that has been laid out.
+    /// </summary>
+    /// <remarks>
+    /// A point in the bar's <c>inset</c> - the room above and below the widgets that
+    /// lets a pill float - is read as the widget it is over. The room is there to be
+    /// looked at; without this it was a strip along both edges where a workspace could
+    /// not be clicked or scrolled, so the target shrank by exactly as much as the pills
+    /// did.
+    /// </remarks>
+    public static VisualNode? HitTest(VisualNode tree, int x, int y)
+    {
+        ArgumentNullException.ThrowIfNull(tree);
+
+        int top = tree.Rect.Top + tree.Box.Padding.Top;
+        int bottom = tree.Rect.Bottom - tree.Box.Padding.Bottom;
+
+        if (bottom > top && tree.Rect.Contains(x, y)) y = Math.Clamp(y, top, bottom - 1);
+
+        return tree.HitTest(x, y);
     }
 
     public void Dispose()

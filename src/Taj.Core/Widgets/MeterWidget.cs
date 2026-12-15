@@ -232,13 +232,8 @@ public sealed class MeterWidget : IWidget
     }
 
     /// <summary>The track lightened, as a text widget's pill is.</summary>
-    private VisualStyle Hovered(VisualStyle style) => style with
+    private VisualStyle Hovered(VisualStyle style) => Hover.Fill(style, HoverStyle) with
     {
-        Background = HoverStyle is { } written && !written.Background.IsTransparent
-            ? written.Background
-            : style.Background.IsTransparent
-                ? new Colour(0xFF, 0xFF, 0xFF, 0x1A)
-                : style.Background.Lerp(Colour.White, 0.2),
         CornerRadius = Math.Max(style.CornerRadius, 4),
     };
 }

@@ -341,7 +341,7 @@ public sealed class BarWindow : CompanionWindow
     {
         _lastMouse = (x, y);
 
-        VisualNode? hovered = Interactive(_tree?.HitTest(x, y));
+        VisualNode? hovered = Interactive(_tree is null ? null : BarModel.HitTest(_tree, x, y));
 
         if (ReferenceEquals(hovered, _hovered)) return;
 
@@ -475,7 +475,7 @@ public sealed class BarWindow : CompanionWindow
     /// <summary>The command a gesture names on the widget under the pointer, or on the nearest ancestor that names one.</summary>
     private string? Resolve(int x, int y, Func<VisualNode, string?> command)
     {
-        if (x < 0 || _tree?.HitTest(x, y) is not { } node) return null;
+        if (x < 0 || _tree is null || BarModel.HitTest(_tree, x, y) is not { } node) return null;
 
         for (VisualNode? current = node; current is not null; current = FindParent(_tree, current))
         {

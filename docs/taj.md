@@ -36,10 +36,10 @@ bar {
 
 ## Widgets without code
 
-**Adding a widget usually needs no code at all.** There are seven widget primitives
-— `text`, `workspaces`, `icon`, `layout`, `spacer`, `sparkline`, `meter` — and the
-breadth comes from templates, filters and sources rather than from a catalogue you
-have to wait for someone to grow:
+**Adding a widget usually needs no code at all.** There are eight widget primitives
+— `text`, `workspaces`, `icon`, `layout`, `spacer`, `sparkline`, `meter`, and the
+`group` that draws several of them as one — and the breadth comes from templates,
+filters and sources rather than from a catalogue you have to wait for someone to grow:
 
 | What you want | What it costs |
 |---|---|
@@ -338,6 +338,47 @@ one the bar does not know. A `panes` that is neither a count from 1 to 9 nor the
 `windows` is pointed out (`TAJ0040`); so is a `min-panes` that is not a count
 (`TAJ0041`), or one written under a fixed count, where it does nothing (`TAJ0042`).
 
+### Groups
+
+```kdl
+bar {
+    source "agent.name" kind="signal"
+    source "agent.icon" kind="signal"
+    source "agent.state" kind="signal"
+
+    profile "default" {
+        zone "right" justify="end" gap=4 {
+            group background="#ffffff12" radius=6 padding=2 on-click="signal agents focus 1" {
+                icon source="agent.icon" size=14
+                text template="{{ agent.name }}" padding=4
+                when of="agent.state" value="working" background="#8dbcff26"
+                when of="agent.state" value="blocked" background="#f9e2af33"
+            }
+        }
+    }
+}
+```
+
+A `group` draws several widgets as one: one pill behind them all — `background` and
+`radius`, with `padding` for the room at its two ends — one hover, and one click
+anywhere on it. It is the answer whenever a picture and the words beside it are one
+thing: a session's logo and its name, a glyph and its reading. As separate widgets
+the picture sat outside the pill, and the space between a logo and its own name was
+the space between one session and the next.
+
+The widgets inside are laid out in a row, as a zone's are, `gap` apart, and take the
+group's `colour` and `font` unless they write their own. Each keeps its own `when`
+blocks, so a name can change colour while the pill behind it changes tint. The
+group's own `when` blocks test the source they name with `of=` — a group shows no
+text of its own to compare — and one that names none is pointed out (`TAJ0045`), as
+is a group with nothing in it (`TAJ0044`). The group hides while every widget in it
+is hidden, so an empty slot leaves no pill. A widget inside with a gesture of its own
+keeps it; everywhere else on the group answers to the group's.
+
+A text widget's `padding` is the room either side of its text, which is also the room
+inside its pill: six unless said. Inside a group, where the picture beside it already
+has room of its own, four keeps a logo and its name together.
+
 ### Colours
 
 Colours are `#RGB`, `#RRGGBB` or `#RRGGBBAA`, or the word **`accent`** — the colour
@@ -349,6 +390,32 @@ config is, and the bar re-reads the config when Windows says it changed, so the
 change lands on the bar as it lands on the title bars. The same word works for the
 palette's theme and the window manager's focus borders, which are the other two
 places colours are written.
+
+Wherever a background goes — the bar's, an island's, a pill's, a hover's — and along
+the bar's or an island's `border`, two or more colours are a **gradient**: spread
+evenly, left to right, or top to bottom when `vertical` comes first.
+
+```kdl
+bar {
+    profile "default" {
+        background "vertical #0a1014 #0a1014 #0d2024 #155e64"   // light rising into the bottom edge
+        border "#2dd4bf00 #2dd4bf #2dd4bf00"                     // a line that fades out at both ends
+        zone "left" justify="start" {
+            workspaces focused-background="#cba6f7 #89b4fa" focused-colour="#11111b"
+        }
+    }
+}
+```
+
+Each stop is a colour exactly as above, opacity and `accent` included, so `accent 45%`
+is one. Stops have no positions of their own — a percentage after a colour already
+means its opacity — so a colour repeated holds its place instead: three of the bar's
+colour and a teal after them is a bar that only starts to glow in its last third. They
+are blended premultiplied, as CSS does, so a stop that fades to transparent thins the
+colour beside it rather than greying it on the way. A hover lightens a gradient pill
+stop by stop, and a `hover-background` replaces it whole, gradient or not. A gradient
+written for a text colour, where nothing would draw it, is pointed out as a colour that
+does not parse (`TAJ0031`).
 
 ### Clicking
 
@@ -434,12 +501,13 @@ bar {
         border "#ffffff14"          // a one-pixel hairline
         // margin 8                 // float the bar off the screen edges...
         // radius 8                 // ...with rounded corners
+        // inset 4                  // pills float inside the bar, clear of its edges
     }
 }
 ```
 
-- **`background`** takes `#RRGGBBAA`. Fully opaque is the bar there was before;
-  `#00000000` is no surface at all, only the text.
+- **`background`** takes `#RRGGBBAA`, or a [gradient](#colours). Fully opaque is the
+  bar there was before; `#00000000` is no surface at all, only the text.
 - **`backdrop`** asks the compositor for a material behind the translucent pixels:
   `acrylic` blurs whatever is behind the bar, `mica` is a tinted rendering of the
   wallpaper, `tabbed` is Mica's stronger variant. Windows 11 22H2 or later; elsewhere
@@ -459,12 +527,26 @@ bar {
   matches the larger and `radius 4` the smaller.
 - **`border`** is a one-pixel line in the given colour: an outline on a floating bar,
   and on a docked one only along the edge that faces the windows.
+- **`inset`** is the room above and below the widgets, as `padding` is the room at
+  the bar's two ends. Without it every widget runs the bar's full height, so a pill
+  behind one - the active workspace, a hover, the suspended warning - is a band
+  from edge to edge; with it the pills float inside the bar. The text keeps its
+  whole line however little room is left, and a point in the inset counts as the
+  widget it is over, so the bar is still a target its whole height. On a floating
+  bar, a pill of radius `r` at either end sits concentric with corners of radius
+  `r + padding` when `padding` equals `inset`. An inset of half the height or more
+  leaves no room at all, and is pointed out (`TAJ0043`) and dropped.
 
-All five inherit through `extends`, and a variant can set `margin 0` to dock a bar
+All six inherit through `extends`, and a variant can set `margin 0` to dock a bar
 whose parent floats. `edge "bottom"` puts the bar along the bottom of the display
 instead of the top; that inherits too. Text is smoothed in grayscale rather than
 ClearType, because ClearType's colour fringes assume an opaque background of known
 colour.
+
+A pill is never taller than the row it sits in. An icon or a layout picture is
+boxed at its own size and centred, and a box taller than the row overflows it -
+which keeps the picture whole - but its pill, the one it shows on hover or the one
+`background` puts behind it, is cut to the row like everyone else's.
 
 A widget's `min-width` and `max-width` bound its box in the flex layout, so a value
 that changes width from second to second — a clock with seconds, a percentage — can
@@ -473,13 +555,13 @@ like a shrinking zone does.
 
 ### Sizes and displays
 
-Every size in the `bar` section — `height`, `font-size`, `padding`, `margin`,
-`radius`, `size`, `gap`, `min-width`, a graph's `width` and `height`, a stroke's
-`thickness`, the layout picture's `gap` — is written in device-independent pixels and
-scaled to each display's own, so one `height 34` is the same fraction of a 4K display
-at 150 percent and a 1080p one at 100 percent, and a bar dragged between them by a
-change of scaling in Settings follows without a restart. A display's scale is read
-when its bar is made and again when Windows says it changed. Colours, text and
+Every size in the `bar` section — `height`, `font-size`, `padding`, `inset`,
+`margin`, `radius`, `size`, `gap`, `min-width`, a graph's `width` and `height`, a
+stroke's `thickness`, the layout picture's `gap` — is written in device-independent
+pixels and scaled to each display's own, so one `height 34` is the same fraction of a
+4K display at 150 percent and a 1080p one at 100 percent, and a bar dragged between
+them by a change of scaling in Settings follows without a restart. A display's scale
+is read when its bar is made and again when Windows says it changed. Colours, text and
 everything the layout measures are scaled together, so what is measured is what is
 drawn. `dpi-scaling #false` in `bar` turns this off and the numbers are pixels as
 written, which is how every version before this one read them: a config tuned in raw
@@ -505,8 +587,33 @@ Zones are flex containers with `justify`, `gap` and `grow`; three is a conventio
 a limit. A zone that grows is also the zone that gives: when a window title is longer
 than the room, the growing centre zone shrinks and the title is cut with an ellipsis
 where its neighbours begin — the clock beside it keeps its width. `truncate:N` is
-therefore a stylistic cap rather than a necessity. Profiles can `extend` each other,
-so a slim "presentation" variant costs five lines instead of a duplicate:
+therefore a stylistic cap rather than a necessity.
+
+A zone can also be an island: `background`, `radius` and `border` on it draw one pill
+behind all of its widgets, so a group of readouts reads as a group without a
+background on each, and `padding` is the room inside the island at its two ends.
+
+```kdl
+bar {
+    profile "default" {
+        inset 3
+        zone "right" justify="end" gap=4 background="#ffffff0d" radius=6 padding=4 {
+            text template="{{ seattle }}" colour="#ffffff73"
+            text template="{{ clock }}" bold=#true
+        }
+    }
+}
+```
+
+An island whose widgets are all hidden draws nothing. It keeps its place — a growing
+zone still holds its neighbours apart — but there is no empty pill where the readouts
+were, for the reason a widget with nothing to say leaves no box. With an `inset`, the
+island floats on the same band as the pills inside it. A `radius` or `padding` that is
+not a whole number of pixels is pointed out (`TAJ0025`), as is a colour that does not
+parse (`TAJ0031`).
+
+Profiles can `extend` each other, so a slim "presentation" variant costs five lines
+instead of a duplicate:
 
 ```kdl
 monitor "laptop" { internal }

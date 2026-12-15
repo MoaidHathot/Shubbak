@@ -23,6 +23,19 @@ schedule and breaking either is a different kind of event:
   See what normally runs and what wins now, with the mode or context and source line.
 - **Preview rule matches** beside Dalil's “Add it” action, or with `shubbak rule
   preview --file candidate.kdl`. See which open windows match before changing anything.
+- **Pills can float inside Taj's bar.** `inset` on a profile is the room above and
+  below the widgets, so the active workspace, a hover or a status pill sits clear of
+  the bar's edges. Text keeps its whole line, and a click in the inset still lands
+  on the widget it is over.
+- **Taj zones can be islands.** `background`, `radius`, `border` and `padding` on a
+  zone draw one pill behind its widgets. An island with nothing showing draws nothing.
+- **Gradients in Taj.** Any background - the bar's, an island's, a pill's, a hover's -
+  and the bar's or an island's border may be two or more colours, left to right or
+  `vertical`: a glow rising into the bar's bottom edge, a hairline that fades out at
+  both ends, a focused workspace in two colours. A hover lightens a gradient pill.
+- **Taj groups.** A `group` draws several widgets as one pill with one hover and one
+  click - a session's logo and its name, tinted together by the source a `when` names.
+  A text widget's `padding` is now written rather than fixed at six.
 
 ### Changed
 
@@ -77,6 +90,10 @@ schedule and breaking either is a different kind of event:
   Platforms without that timer retain the previous millisecond timeout path.
 
 ### Fixed
+
+- **A clickable icon's hover pill stays inside the bar.** An icon or layout picture
+  boxed taller than its row took its pill over the bar's edges and border; the pill
+  is now cut to the row, and the picture is drawn whole as before.
 
 - Rule additions now refuse the whole batch if the loader would drop any proposed
   rule, instead of reporting success for only part of the batch.

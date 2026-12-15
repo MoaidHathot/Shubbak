@@ -166,6 +166,9 @@ code, not the page.
 | `TAJ0040` | Warning | 'panes' is "{written}", which is not a count from 1 to {most} or the word windows; four are drawn. |
 | `TAJ0041` | Warning | 'min-panes' is "{written}", which is not a count from 1 to {most}; four is used. |
 | `TAJ0042` | Warning | 'min-panes' only applies when panes="windows"; with a fixed count it does nothing. |
+| `TAJ0043` | Warning | 'inset' is {inset}, which leaves no room for the widgets in a bar {height} high; they are not inset. |
+| `TAJ0044` | Warning | Group '{id}' holds no widgets; it will never show. |
+| `TAJ0045` | Warning | A 'when' block on group '{id}' names no source; a group has no text of its own to match. |
 
 ## DAL - The palette
 

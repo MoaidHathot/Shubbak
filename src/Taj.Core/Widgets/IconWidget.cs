@@ -141,13 +141,8 @@ public sealed class IconWidget : IWidget
     }
 
     /// <summary>The same hover a text widget without a background gets: the faint pill.</summary>
-    private VisualStyle Hovered() => Style with
+    private VisualStyle Hovered() => Hover.Fill(Style, HoverStyle) with
     {
-        Background = HoverStyle is { } written && !written.Background.IsTransparent
-            ? written.Background
-            : Style.Background.IsTransparent
-                ? new Colour(0xFF, 0xFF, 0xFF, 0x1A)
-                : Style.Background.Lerp(Colour.White, 0.2),
         CornerRadius = Math.Max(Style.CornerRadius, 4),
     };
 }

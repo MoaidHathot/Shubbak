@@ -55,6 +55,34 @@ internal sealed class RecordingImageRenderer : IRenderer, IImageRenderer
     public void Dispose() { }
 }
 
+/// <summary>The same, able to draw gradients.</summary>
+internal sealed class RecordingGradientRenderer : IRenderer, IGradientRenderer
+{
+    private readonly RecordingRenderer _inner = new();
+
+    public List<string> Calls => _inner.Calls;
+
+    public Size Measure(string text, FontStyle font) => _inner.Measure(text, font);
+
+    public void BeginFrame(Rect bounds, Colour background) => _inner.BeginFrame(bounds, background);
+
+    public void FillRectangle(Rect rect, Colour colour, int cornerRadius = 0) => _inner.FillRectangle(rect, colour, cornerRadius);
+
+    public void DrawRectangle(Rect rect, Colour colour, int thickness, int cornerRadius = 0) => _inner.DrawRectangle(rect, colour, thickness, cornerRadius);
+
+    public void DrawText(string text, Rect rect, Colour colour, FontStyle font) => _inner.DrawText(text, rect, colour, font);
+
+    public void FillGradient(Rect rect, Gradient gradient, Rect extent, int cornerRadius = 0) =>
+        Calls.Add($"gradient {rect} [{gradient}] across {extent} r{cornerRadius}");
+
+    public void DrawGradientRectangle(Rect rect, Gradient gradient, int thickness, int cornerRadius = 0) =>
+        Calls.Add($"gradient outline {rect} [{gradient}] t{thickness} r{cornerRadius}");
+
+    public void EndFrame() => _inner.EndFrame();
+
+    public void Dispose() { }
+}
+
 /// <summary>Tests for the shared painter: what it asks a renderer for, and in what order.</summary>
 public sealed class VisualPainterTests
 {
@@ -163,6 +191,252 @@ public sealed class VisualPainterTests
 
         Assert.True(background >= 0);
         Assert.True(border > background, "the hairline has to land on top of the surface, not under it");
+    }
+
+    // ---- rows ------------------------------------------------------------------
+
+    private static readonly Colour Pill = new(0xFF, 0xFF, 0xFF, 0x1A);
+
+    /// <summary>
+    /// A bar <paramref name="height"/> high whose one zone sits between an inset of
+    /// <paramref name="inset"/> above and below, as a profile's <c>inset</c> lays it out.
+    /// </summary>
+    private static VisualNode Row(int height, int inset, params VisualNode[] widgets)
+    {
+        var zone = new VisualNode { Id = "zone", Direction = FlexDirection.Row, Align = AlignItems.Stretch };
+        foreach (VisualNode widget in widgets) zone.Add(widget);
+
+        var bar = new VisualNode
+        {
+            Id = "bar",
+            Direction = FlexDirection.Row,
+            Align = AlignItems.Stretch,
+            Box = new BoxStyle(Padding: new Edges(0, inset, 0, inset)),
+        };
+
+        bar.Add(zone);
+
+        new FlexLayout(new FixedTextMeasurer()).Arrange(bar, new Rect(0, 0, 100, height));
+        return bar;
+    }
+
+    private static List<string> Paint(VisualNode root, int height)
+    {
+        var renderer = new RecordingRenderer();
+        VisualPainter.Paint(renderer, root, new Rect(0, 0, 100, height), Colour.Transparent);
+        return renderer.Calls;
+    }
+
+    [Fact]
+    public void AWidgetsPillFillsTheBandBetweenTheInset()
+    {
+        var workspace = new VisualNode
+        {
+            Id = "one",
+            Kind = VisualKind.Text,
+            Text = "One",
+            Box = new BoxStyle(Padding: Edges.Symmetric(8, 0)),
+            Style = VisualStyle.Default with { Background = Pill, CornerRadius = 4 },
+        };
+
+        List<string> calls = Paint(Row(30, 5, workspace), 30);
+
+        Assert.Contains($"fill (0,5 46x20) {Pill} r4", calls);
+    }
+
+    [Fact]
+    public void APillIsNeverTallerThanItsRow()
+    {
+        // An icon is boxed at its own size and centred, so a box taller than the row
+        // overflows it - which is what keeps the picture whole. Its pill is cut to the
+        // row, or hovering it painted a block across the bar's edges and border.
+        var icon = new VisualNode
+        {
+            Id = "icon",
+            Box = new BoxStyle(Width: 28, Height: 28),
+            Style = VisualStyle.Default with { Background = Pill, CornerRadius = 6 },
+        };
+
+        List<string> calls = Paint(Row(30, 5, icon), 30);
+
+        Assert.Equal(new Rect(0, 1, 28, 28), icon.Rect);
+        Assert.Contains($"fill (0,5 28x20) {Pill} r6", calls);
+    }
+
+    [Fact]
+    public void APillShorterThanItsRowIsLeftAlone()
+    {
+        // A meter's track is a pill four pixels high; the row has nothing to say to it.
+        var track = new VisualNode
+        {
+            Id = "meter",
+            Box = new BoxStyle(Width: 40, Height: 4),
+            Style = VisualStyle.Default with { Background = Pill, CornerRadius = 2 },
+        };
+
+        List<string> calls = Paint(Row(30, 5, track), 30);
+
+        Assert.Contains($"fill (0,13 40x4) {Pill} r2", calls);
+    }
+
+    [Fact]
+    public void TextIsGivenItsWholeLineInARowShorterThanIt()
+    {
+        // Twelve pixels of band under a sixteen-pixel line. Clipped to the band, the
+        // descenders went; given the line about the same centre, nothing moves and
+        // nothing is lost.
+        var title = new VisualNode { Id = "title", Kind = VisualKind.Text, Text = "Edge" };
+
+        List<string> calls = Paint(Row(22, 5, title), 22);
+
+        Assert.Equal(new Rect(0, 5, 40, 12), title.Rect);
+        Assert.Contains($"text \"Edge\" (0,3 40x16) {Colour.White}", calls);
+    }
+
+    [Fact]
+    public void TextInARowTallerThanItsLineIsDrawnWhereItWas()
+    {
+        var title = new VisualNode { Id = "title", Kind = VisualKind.Text, Text = "Edge" };
+
+        List<string> calls = Paint(Row(30, 0, title), 30);
+
+        Assert.Contains($"text \"Edge\" (0,0 40x30) {Colour.White}", calls);
+    }
+
+    // ---- gradients -------------------------------------------------------------
+
+    private static Gradient GradientOf(string text)
+    {
+        Assert.True(Shubbak.Core.Rendering.Gradient.TryParse(text, out Gradient? gradient));
+        return gradient!;
+    }
+
+    private static List<string> PaintWithGradients(VisualNode root)
+    {
+        var renderer = new RecordingGradientRenderer();
+        VisualPainter.Paint(renderer, root, new Rect(0, 0, 100, 30), Colour.Transparent);
+        return renderer.Calls;
+    }
+
+    [Fact]
+    public void AGradientIsFilledByARendererThatCanDrawOne()
+    {
+        Gradient glow = GradientOf("vertical #11111b #14363c");
+
+        List<string> calls = PaintWithGradients(Surface(VisualStyle.Default with
+        {
+            Background = glow.Average,
+            Gradient = glow,
+            CornerRadius = 8,
+        }));
+
+        Assert.Contains($"gradient (0,0 100x30) [{glow}] across (0,0 100x30) r8", calls);
+        Assert.DoesNotContain(calls, c => c.StartsWith("fill", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ARendererThatCannotDrawAGradientFillsItsAverage()
+    {
+        // A plain pill rather than a missing one.
+        Gradient glow = GradientOf("#000000 #ffffff");
+
+        List<string> calls = Paint(Surface(VisualStyle.Default with
+        {
+            Background = glow.Average,
+            Gradient = glow,
+        }));
+
+        Assert.Contains($"fill (0,0 100x30) {new Colour(0x80, 0x80, 0x80)} r0", calls);
+    }
+
+    [Fact]
+    public void AGradientBorderStripShowsItsStretchOfTheWholeNode()
+    {
+        // The hairline under a docked bar, fading at both ends: the strip is laid
+        // against the gradient spread across the whole bar, not squeezed into itself.
+        Gradient line = GradientOf("#2dd4bf00 #2dd4bf #2dd4bf00");
+
+        List<string> calls = PaintWithGradients(Surface(VisualStyle.Default with
+        {
+            BorderColour = line.Average,
+            BorderGradient = line,
+            BorderWidth = 1,
+            BorderSides = BorderSides.Bottom,
+        }));
+
+        Assert.Contains($"gradient (0,29 100x1) [{line}] across (0,0 100x30) r0", calls);
+        Assert.DoesNotContain(calls, c => c.StartsWith("fill", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AGradientOutlineIsOneGradientStroke()
+    {
+        Gradient edge = GradientOf("#b4befe #89dceb");
+
+        List<string> calls = PaintWithGradients(Surface(VisualStyle.Default with
+        {
+            BorderColour = edge.Average,
+            BorderGradient = edge,
+            BorderWidth = 1,
+            CornerRadius = 8,
+        }));
+
+        Assert.Contains($"gradient outline (0,0 100x30) [{edge}] t1 r8", calls);
+        Assert.DoesNotContain(calls, c => c.StartsWith("outline", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AGradientPillIsCutToItsRowLikeAnyOther()
+    {
+        Gradient pill = GradientOf("#1dfb8d #00c2ff");
+
+        var icon = new VisualNode
+        {
+            Id = "icon",
+            Box = new BoxStyle(Width: 28, Height: 28),
+            Style = VisualStyle.Default with { Background = pill.Average, Gradient = pill, CornerRadius = 6 },
+        };
+
+        VisualNode bar = Row(30, 5, icon);
+
+        var renderer = new RecordingGradientRenderer();
+        VisualPainter.Paint(renderer, bar, new Rect(0, 0, 100, 30), Colour.Transparent);
+
+        Assert.Contains($"gradient (0,5 28x20) [{pill}] across (0,5 28x20) r6", renderer.Calls);
+    }
+
+    [Fact]
+    public void MergingCarriesTheGradientsWithTheirColours()
+    {
+        Gradient glow = GradientOf("vertical #11111b #14363c");
+        Gradient line = GradientOf("#2dd4bf00 #2dd4bf");
+
+        VisualStyle merged = VisualStyle.Default.Merge(VisualStyle.Default with
+        {
+            Background = glow.Average,
+            Gradient = glow,
+            BorderColour = line.Average,
+            BorderGradient = line,
+            BorderWidth = 1,
+        });
+
+        Assert.Equal(glow, merged.Gradient);
+        Assert.Equal(line, merged.BorderGradient);
+
+        // An overlay with a plain background replaces the gradient, not just the colour.
+        Assert.Null(merged.Merge(VisualStyle.Default with { Background = Colour.Black }).Gradient);
+    }
+
+    [Fact]
+    public void LighteningAStyleLightensItsGradient()
+    {
+        Gradient pill = GradientOf("#000000 #808080");
+
+        VisualStyle lighter = (VisualStyle.Default with { Background = pill.Average, Gradient = pill })
+            .WithBackgroundTowards(Colour.White, 0.5);
+
+        Assert.Equal(pill.Lerp(Colour.White, 0.5), lighter.Gradient);
+        Assert.Equal(pill.Average.Lerp(Colour.White, 0.5), lighter.Background);
     }
 
     [Fact]

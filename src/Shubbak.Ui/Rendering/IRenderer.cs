@@ -76,7 +76,7 @@ public static class VisualPainter
 
         try
         {
-            PaintNode(renderer, root, hovered);
+            PaintNode(renderer, root, hovered, root.Rect);
         }
         finally
         {
@@ -86,7 +86,15 @@ public static class VisualPainter
         }
     }
 
-    private static void PaintNode(IRenderer renderer, VisualNode node, VisualNode? hovered)
+    /// <summary>Draws one node and everything under it.</summary>
+    /// <param name="renderer">What draws.</param>
+    /// <param name="node">The node to draw, then its children.</param>
+    /// <param name="hovered">The node under the pointer, if any.</param>
+    /// <param name="row">
+    /// The band the node's background may occupy, top to bottom: its parent's own,
+    /// already confined to the parent's row in turn.
+    /// </param>
+    private static void PaintNode(IRenderer renderer, VisualNode node, VisualNode? hovered, Rect row)
     {
         if (!node.Visible || node.Rect.IsEmpty) return;
 
@@ -94,15 +102,26 @@ public static class VisualPainter
             ? hover
             : node.Style;
 
-        if (!style.Background.IsTransparent)
-            renderer.FillRectangle(node.Rect, style.Background, style.CornerRadius);
+        // A pill is never taller than the row it sits in. An icon or a layout picture
+        // is boxed at its own size and centred, and a box taller than the row used to
+        // take its hover pill over the bar's edges with it - unseen while the edges
+        // were the window's, a block through the border once a bar's `inset` let the
+        // other pills float clear of them.
+        Rect pill = WithinRow(node.Rect, row);
 
-        if (style.BorderWidth > 0 && !style.BorderColour.IsTransparent)
-            PaintBorder(renderer, node.Rect, style);
+        if (!pill.IsEmpty)
+        {
+            if (style.Gradient is { } gradient && renderer is IGradientRenderer gradients)
+                gradients.FillGradient(pill, gradient, pill, style.CornerRadius);
+            else if (!style.Background.IsTransparent)
+                renderer.FillRectangle(pill, style.Background, style.CornerRadius);
+
+            if (style.HasBorder) PaintBorder(renderer, pill, style);
+        }
 
         if (node.Kind == VisualKind.Text && node.Text.Length > 0)
         {
-            Rect textRect = Deflate(node.Rect, node.Box.Padding);
+            Rect textRect = AtLeastOneLine(Deflate(node.Rect, node.Box.Padding), node);
             renderer.DrawText(node.Text, textRect, style.Foreground, style.Font);
         }
 
@@ -133,7 +152,36 @@ public static class VisualPainter
         }
 
         // Children after the parent's own background, so nesting draws correctly.
-        foreach (VisualNode child in node.Children) PaintNode(renderer, child, hovered);
+        foreach (VisualNode child in node.Children) PaintNode(renderer, child, hovered, pill);
+    }
+
+    /// <summary>The part of a node's rectangle inside its row, top to bottom; the sides are its own.</summary>
+    private static Rect WithinRow(Rect rect, Rect row)
+    {
+        int top = Math.Max(rect.Top, row.Top);
+        int bottom = Math.Min(rect.Bottom, row.Bottom);
+
+        return bottom <= top ? Rect.Empty : Rect.FromEdges(rect.Left, top, rect.Right, bottom);
+    }
+
+    /// <summary>
+    /// Where a text node's text is drawn: its content box, made at least as tall as the
+    /// line it measured, about the same centre.
+    /// </summary>
+    /// <remarks>
+    /// Text is clipped to the rectangle it is given, and a row can be shorter than a line:
+    /// a bar with an <c>inset</c> stretches its widgets to the band between the inset,
+    /// and twenty pixels of band under a twenty-four-pixel line cut the descenders off
+    /// every <c>g</c> and <c>y</c> on the bar. Centred the same way, the text lands where
+    /// it would have, whole. Only the height is given back; the width stays the layout's,
+    /// so a title still ends in an ellipsis where its neighbours begin.
+    /// </remarks>
+    private static Rect AtLeastOneLine(Rect rect, VisualNode node)
+    {
+        int line = node.ContentSize.Height - node.Box.Padding.Vertical;
+        if (line <= rect.Height) return rect;
+
+        return new Rect(rect.X, rect.Y - ((line - rect.Height) / 2), rect.Width, line);
     }
 
     /// <summary>
@@ -256,32 +304,38 @@ public static class VisualPainter
     /// The strips are filled rectangles rather than a stroke, so a renderer needs no
     /// notion of partial outlines: a hairline under a docked bar or under an active
     /// item is the same primitive as any other fill. Drawn inside the node's rectangle,
-    /// where an outline is, so switching between the two does not move anything.
+    /// where an outline is, so switching between the two does not move anything. A
+    /// gradient border is laid across the whole node and each strip shows its stretch
+    /// of it, so a line along the bottom of a bar can fade out towards both ends.
     /// </remarks>
     private static void PaintBorder(IRenderer renderer, Rect rect, VisualStyle style)
     {
         BorderSides sides = style.BorderSides;
+        IGradientRenderer? gradients = style.BorderGradient is not null ? renderer as IGradientRenderer : null;
 
         if (sides == BorderSides.All)
         {
-            renderer.DrawRectangle(rect, style.BorderColour, style.BorderWidth, style.CornerRadius);
+            if (gradients is not null)
+                gradients.DrawGradientRectangle(rect, style.BorderGradient!, style.BorderWidth, style.CornerRadius);
+            else
+                renderer.DrawRectangle(rect, style.BorderColour, style.BorderWidth, style.CornerRadius);
+
             return;
         }
 
         int width = Math.Min(style.BorderWidth, Math.Min(rect.Width, rect.Height));
         if (width <= 0) return;
 
-        if (sides.HasFlag(BorderSides.Top))
-            renderer.FillRectangle(new Rect(rect.Left, rect.Top, rect.Width, width), style.BorderColour);
+        if (sides.HasFlag(BorderSides.Top)) Strip(new Rect(rect.Left, rect.Top, rect.Width, width));
+        if (sides.HasFlag(BorderSides.Bottom)) Strip(new Rect(rect.Left, rect.Bottom - width, rect.Width, width));
+        if (sides.HasFlag(BorderSides.Left)) Strip(new Rect(rect.Left, rect.Top, width, rect.Height));
+        if (sides.HasFlag(BorderSides.Right)) Strip(new Rect(rect.Right - width, rect.Top, width, rect.Height));
 
-        if (sides.HasFlag(BorderSides.Bottom))
-            renderer.FillRectangle(new Rect(rect.Left, rect.Bottom - width, rect.Width, width), style.BorderColour);
-
-        if (sides.HasFlag(BorderSides.Left))
-            renderer.FillRectangle(new Rect(rect.Left, rect.Top, width, rect.Height), style.BorderColour);
-
-        if (sides.HasFlag(BorderSides.Right))
-            renderer.FillRectangle(new Rect(rect.Right - width, rect.Top, width, rect.Height), style.BorderColour);
+        void Strip(Rect strip)
+        {
+            if (gradients is not null) gradients.FillGradient(strip, style.BorderGradient!, rect);
+            else renderer.FillRectangle(strip, style.BorderColour);
+        }
     }
 
     private static Rect Deflate(Rect rect, Edges padding) => Rect.FromEdges(

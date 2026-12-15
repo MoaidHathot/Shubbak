@@ -66,6 +66,31 @@ public readonly record struct VisualStyle(
         BorderSides = BorderSides.All,
     };
 
+    /// <summary>The background as a gradient, or null for the plain <see cref="Background"/>.</summary>
+    /// <remarks>
+    /// <see cref="Background"/> is kept alongside it, set to the gradient's average, so
+    /// a renderer that cannot vary a colour across a shape still draws the pill, and a
+    /// question about whether a node has a background at all is still one colour.
+    /// </remarks>
+    public Gradient? Gradient { get; init; }
+
+    /// <summary>The border as a gradient, or null for the plain <see cref="BorderColour"/>.</summary>
+    /// <remarks>Laid across the whole node, so a strip along one edge shows its part of it.</remarks>
+    public Gradient? BorderGradient { get; init; }
+
+    /// <summary>Whether anything is drawn behind the node.</summary>
+    public bool HasBackground => !Background.IsTransparent || Gradient is not null;
+
+    /// <summary>Whether the node has a border that shows.</summary>
+    public bool HasBorder => BorderWidth > 0 && (!BorderColour.IsTransparent || BorderGradient is not null);
+
+    /// <summary>The background, whichever kind it is, blended towards a colour.</summary>
+    public VisualStyle WithBackgroundTowards(Colour colour, double t) => this with
+    {
+        Background = Background.Lerp(colour, t),
+        Gradient = Gradient?.Lerp(colour, t),
+    };
+
     /// <summary>Overlays only the properties set in <paramref name="other"/>.</summary>
     /// <remarks>
     /// Backs the config's <c>extends</c>, so a bar profile can inherit from another
@@ -79,7 +104,9 @@ public readonly record struct VisualStyle(
         {
             Foreground = o.Foreground.A == 0 && o.Foreground.R == 0 ? Foreground : o.Foreground,
             Background = o.Background,
+            Gradient = o.Gradient,
             BorderColour = o.BorderWidth > 0 ? o.BorderColour : BorderColour,
+            BorderGradient = o.BorderWidth > 0 ? o.BorderGradient : BorderGradient,
             BorderWidth = o.BorderWidth > 0 ? o.BorderWidth : BorderWidth,
             BorderSides = o.BorderWidth > 0 ? o.BorderSides : BorderSides,
             CornerRadius = o.CornerRadius > 0 ? o.CornerRadius : CornerRadius,

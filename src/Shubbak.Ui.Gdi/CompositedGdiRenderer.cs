@@ -53,7 +53,7 @@ namespace Shubbak.Ui.Gdi;
 /// would have drawn a jagged sparkline and punched a hole in the bar where it lay.
 /// </para>
 /// </remarks>
-public sealed unsafe class CompositedGdiRenderer : IRenderer, IImageRenderer, IShapeRenderer
+public sealed unsafe class CompositedGdiRenderer : IRenderer, IImageRenderer, IShapeRenderer, IGradientRenderer
 {
     private readonly HWND _window;
     private readonly HDC _measureDc;
@@ -394,6 +394,99 @@ public sealed unsafe class CompositedGdiRenderer : IRenderer, IImageRenderer, IS
                 if (c > 0) Blend(ref row[x], colour, c);
             }
         }
+    }
+
+    // ---- gradients ---------------------------------------------------------
+
+    /// <summary>
+    /// The gradient sampled once per column or row of the shape it spans, kept between
+    /// calls: a bar is a gradient thousands of pixels wide and a few dozen high, and
+    /// working the colour out once per column rather than once per pixel is the
+    /// difference between one sample and forty for every pixel of it.
+    /// </summary>
+    private Colour[] _ramp = [];
+
+    /// <inheritdoc/>
+    public void FillGradient(Rect rect, Gradient gradient, Rect extent, int cornerRadius = 0)
+    {
+        ArgumentNullException.ThrowIfNull(gradient);
+
+        if (rect.IsEmpty || extent.IsEmpty || _frame.Bits is null) return;
+
+        Rect local = ToLocal(rect);
+        Rect clip = local.Intersect(SurfaceRect);
+        if (clip.IsEmpty) return;
+
+        Rect span = ToLocal(extent);
+        int radius = ClampRadius(local, cornerRadius);
+        bool vertical = gradient.Direction == GradientDirection.Vertical;
+        int origin = vertical ? span.Top : span.Left;
+        ReadOnlySpan<Colour> ramp = Ramp(gradient, span);
+
+        for (int y = clip.Top; y < clip.Bottom; y++)
+        {
+            uint* row = _frame.Bits + (y * _frame.Width);
+
+            for (int x = clip.Left; x < clip.Right; x++)
+            {
+                double coverage = radius > 0 ? RoundedCoverage(local, radius, x, y) : 1.0;
+                if (coverage <= 0) continue;
+
+                Blend(ref row[x], ramp[Math.Clamp((vertical ? y : x) - origin, 0, ramp.Length - 1)], coverage);
+            }
+        }
+    }
+
+    /// <inheritdoc/>
+    public void DrawGradientRectangle(Rect rect, Gradient gradient, int thickness, int cornerRadius = 0)
+    {
+        ArgumentNullException.ThrowIfNull(gradient);
+
+        if (thickness <= 0 || rect.IsEmpty || _frame.Bits is null) return;
+
+        Rect local = ToLocal(rect);
+        Rect clip = local.Intersect(SurfaceRect);
+        if (clip.IsEmpty) return;
+
+        int radius = ClampRadius(local, cornerRadius);
+        Rect inner = local.Deflate(thickness);
+        int innerRadius = Math.Max(0, radius - thickness);
+        bool vertical = gradient.Direction == GradientDirection.Vertical;
+        int origin = vertical ? local.Top : local.Left;
+        ReadOnlySpan<Colour> ramp = Ramp(gradient, local);
+
+        // The same outer-less-inner coverage DrawRectangle uses, with the colour read
+        // from the ramp rather than held.
+        for (int y = clip.Top; y < clip.Bottom; y++)
+        {
+            uint* row = _frame.Bits + (y * _frame.Width);
+
+            for (int x = clip.Left; x < clip.Right; x++)
+            {
+                double outer = radius > 0 ? RoundedCoverage(local, radius, x, y) : 1.0;
+                if (outer <= 0) continue;
+
+                double hole = inner.IsEmpty || !inner.Contains(x, y)
+                    ? 0
+                    : innerRadius > 0 ? RoundedCoverage(inner, innerRadius, x, y) : 1.0;
+
+                double coverage = outer - hole;
+                if (coverage <= 0) continue;
+
+                Blend(ref row[x], ramp[Math.Clamp((vertical ? y : x) - origin, 0, ramp.Length - 1)], coverage);
+            }
+        }
+    }
+
+    /// <summary>The gradient's colour at the middle of each column, or each row, of <paramref name="extent"/>.</summary>
+    private ReadOnlySpan<Colour> Ramp(Gradient gradient, Rect extent)
+    {
+        int length = Math.Max(1, gradient.Direction == GradientDirection.Vertical ? extent.Height : extent.Width);
+        if (_ramp.Length < length) _ramp = new Colour[Math.Max(length, 2 * _ramp.Length)];
+
+        for (int i = 0; i < length; i++) _ramp[i] = gradient.At((i + 0.5) / length);
+
+        return _ramp.AsSpan(0, length);
     }
 
     // ---- compositing -------------------------------------------------------

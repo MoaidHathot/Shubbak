@@ -227,21 +227,11 @@ public sealed class TemplateWidget : IWidget
     /// workspaces use, rounded the same way, which is the one hover the whole bar
     /// speaks.
     /// </remarks>
-    private VisualStyle Hovered(VisualStyle style)
+    private VisualStyle Hovered(VisualStyle style) => Hover.Fill(style, HoverStyle) with
     {
-        Colour background = HoverStyle is { } written && !written.Background.IsTransparent
-            ? written.Background
-            : style.Background.IsTransparent
-                ? new Colour(0xFF, 0xFF, 0xFF, 0x1A)
-                : style.Background.Lerp(Colour.White, 0.2);
-
-        return style with
-        {
-            Foreground = HoverStyle is { } hover && !hover.Foreground.IsTransparent ? hover.Foreground : style.Foreground,
-            Background = background,
-            CornerRadius = Math.Max(style.CornerRadius, 4),
-        };
-    }
+        Foreground = HoverStyle is { } hover && !hover.Foreground.IsTransparent ? hover.Foreground : style.Foreground,
+        CornerRadius = Math.Max(style.CornerRadius, 4),
+    };
 
     private VisualStyle StyleFor(string text, IReadOnlyDictionary<string, string?> values)
     {
@@ -389,12 +379,14 @@ public sealed class WorkspacesWidget : IWidget
                 Box = ItemBox,
 
                 // Keeps whatever the state gave it and changes only what hover says,
-                // so hovering an active workspace does not blank its accent.
+                // so hovering an active workspace does not blank its accent - its
+                // gradient included, when the state's pill is one.
                 HoverStyle = HoverStyle is { } hover
                     ? style with
                     {
                         Foreground = hover.Foreground,
-                        Background = hover.Background.IsTransparent ? style.Background : hover.Background,
+                        Background = hover.HasBackground ? hover.Background : style.Background,
+                        Gradient = hover.HasBackground ? hover.Gradient : style.Gradient,
                     }
                     : null,
 
