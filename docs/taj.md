@@ -379,6 +379,45 @@ A text widget's `padding` is the room either side of its text, which is also the
 inside its pill: six unless said. Inside a group, where the picture beside it already
 has room of its own, four keeps a logo and its name together.
 
+### Tooltips
+
+Add `tooltip="..."` to any widget to show a description when the pointer rests on
+it. It can be plain text or a [template](#templates-and-filters), so a short label
+can show its full value on hover. Use `\n` for a line break. Long text wraps.
+
+```kdl
+bar {
+    profile "default" {
+        zone "left" {
+            workspaces tooltip="Switch to {{ workspace.label }} ({{ workspace.name }})"
+        }
+        zone "centre" grow=1 justify="center" {
+            text template="{{ window.title | truncate:40 }}" tooltip="{{ window.title }}"
+        }
+        zone "right" {
+            group tooltip="Click to cycle layouts" on-click="layout --cycle" {
+                layout
+                text "{{ layout }}" tooltip="{{ windows }} windows on workspace {{ workspace }}"
+            }
+        }
+    }
+}
+```
+
+On `workspaces`, each visible entry gets its own tooltip: `{{ workspace.name }}` is
+the name used in commands and `{{ workspace.label }}` is the text on the pill.
+`{{ workspace }}` still names the active workspace on that display.
+
+The closest non-empty tooltip wins. A `group`, `zone` or `profile` can supply one
+for its children and the gaps between them. In the example the picture shows the
+group's hint, the text shows the window count, and clicking either cycles layouts.
+Without a tooltip there is no popup. A tooltip alone gives a readout neither a
+hand cursor nor a highlight.
+
+The popup follows live values while open and closes when you leave, click or
+scroll. As with other settings, `tooltip "..."` inside the widget works too.
+A tooltip missing its text or given a value that is not text is flagged (`TAJ0046`).
+
 ### Colours
 
 Colours are `#RGB`, `#RRGGBB` or `#RRGGBBAA`, or the word **`accent`** — the colour

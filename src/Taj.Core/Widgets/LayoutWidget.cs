@@ -35,7 +35,7 @@ namespace Taj.Core.Widgets;
 /// one the bar does not know, as a text widget with nothing to say is hidden.
 /// </para>
 /// </remarks>
-public sealed class LayoutWidget : IWidget
+public sealed class LayoutWidget : Widget
 {
     /// <summary>The value this widget reads unless told otherwise.</summary>
     public const string DefaultSource = "layout";
@@ -56,21 +56,18 @@ public sealed class LayoutWidget : IWidget
     /// <param name="height">The thumbnail's height in device-independent pixels.</param>
     /// <param name="style">Pane colour as the foreground; a pill behind the picture as the background.</param>
     /// <param name="box">Padding around the picture, inside the pill.</param>
-    public LayoutWidget(string id, int width, int height, VisualStyle style, BoxStyle box = default)
+    public LayoutWidget(string id, int width, int height, VisualStyle style, BoxStyle box = default) : base(id)
     {
         ArgumentException.ThrowIfNullOrEmpty(id);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
 
-        Id = id;
         Width = width;
         Height = height;
         Style = style;
         Box = box;
         Dependencies = [DefaultSource];
     }
-
-    public string Id { get; }
 
     /// <summary>The value read for the layout's name; <c>layout</c> unless config says otherwise.</summary>
     public string Source
@@ -122,8 +119,6 @@ public sealed class LayoutWidget : IWidget
         set => _minPanes = Math.Clamp(value, 1, LayoutThumbnail.MaxPanes);
     }
 
-    public IReadOnlyList<string> Dependencies { get; private set; }
-
     /// <summary>Pane colour as the foreground; a pill behind the picture as the background.</summary>
     public VisualStyle Style { get; set; }
 
@@ -152,7 +147,7 @@ public sealed class LayoutWidget : IWidget
         }
     }
 
-    public VisualNode Build(IReadOnlyDictionary<string, string?> values)
+    public override VisualNode Build(IReadOnlyDictionary<string, string?> values)
     {
         ArgumentNullException.ThrowIfNull(values);
 
@@ -185,6 +180,7 @@ public sealed class LayoutWidget : IWidget
             Id = Id,
             Kind = VisualKind.Shape,
             Shapes = shapes ?? [],
+            Tooltip = Template.RenderTooltip(Tooltip, values),
             Style = style,
             Box = Box with
             {

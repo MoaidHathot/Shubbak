@@ -255,6 +255,7 @@ public static class WindowFilter
         // same shape of problem and were already caught by their styles.
         "ShubbakTray",
         "TajBarWindow",
+        "TajTooltipWindow",
         "DalilPaletteWindow",
 
         // The focus sink: the window that holds the keyboard while an empty workspace

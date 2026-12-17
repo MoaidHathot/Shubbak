@@ -116,6 +116,9 @@ public sealed class VisualNode
     /// <summary>Text to draw, for <see cref="VisualKind.Text"/>.</summary>
     public string Text { get; set; } = string.Empty;
 
+    /// <summary>Optional text to show on a hover. Independent of gestures and layout.</summary>
+    public string? Tooltip { get; set; }
+
     /// <summary>Sizing and spacing, in the units the tree was built in; see <see cref="VisualScaling"/>.</summary>
     public BoxStyle Box { get; set; } = BoxStyle.Default;
 
@@ -141,6 +144,9 @@ public sealed class VisualNode
     public bool Visible { get; set; } = true;
 
     public List<VisualNode> Children { get; init; } = [];
+
+    /// <summary>The containing node in the laid-out tree, for walking up from a hit.</summary>
+    public VisualNode? Parent { get; internal set; }
 
     /// <summary>
     /// The command to send to the window manager when clicked, if any.

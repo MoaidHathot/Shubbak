@@ -29,6 +29,11 @@ internal static class GdiText
         DRAW_TEXT_FORMAT.DT_NOPREFIX |
         DRAW_TEXT_FORMAT.DT_END_ELLIPSIS;
 
+    // Tooltips can be taller than one line. Use the same word-breaking rules for
+    // measuring and drawing, including the edit control's handling of long words.
+    private const DRAW_TEXT_FORMAT WrappedFlags = DRAW_TEXT_FORMAT.DT_WORDBREAK |
+        DRAW_TEXT_FORMAT.DT_EDITCONTROL | DRAW_TEXT_FORMAT.DT_NOPREFIX;
+
     [DllImport("GDI32.dll", EntryPoint = "CreateFontW", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern HFONT CreateFontRaw(
         int cHeight, int cWidth, int cEscapement, int cOrientation, int cWeight,
@@ -64,8 +69,8 @@ internal static class GdiText
     public static (string Family, int Size, bool Bold, bool Italic) Key(FontStyle font) =>
         (string.IsNullOrEmpty(font.Family) ? "Segoe UI" : font.Family, (int)Math.Round(font.Size), font.Bold, font.Italic);
 
-    /// <summary>Draws one clipped line in the font and colour selected into the device context.</summary>
-    public static unsafe void Draw(HDC dc, string text, ref RECT rect)
+    /// <summary>Draws clipped text in the font and colour selected into the device context.</summary>
+    public static unsafe void Draw(HDC dc, string text, ref RECT rect, bool wrap = false)
     {
         if (string.IsNullOrEmpty(text)) return;
 
@@ -74,7 +79,7 @@ internal static class GdiText
 
         fixed (char* p = text)
         {
-            PInvoke.DrawText(dc, p, text.Length, ref rect, DrawFlags);
+            PInvoke.DrawText(dc, p, text.Length, ref rect, wrap ? WrappedFlags | DRAW_TEXT_FORMAT.DT_END_ELLIPSIS : DrawFlags);
         }
     }
 
@@ -130,7 +135,8 @@ internal static class GdiText
     /// <param name="handle">The font, already created for <paramref name="font"/>.</param>
     /// <param name="text">What will be drawn.</param>
     /// <param name="font">The style the handle was made from, for the fallback estimate.</param>
-    public static Size Measure(HDC dc, HFONT handle, string text, FontStyle font)
+    /// <param name="wrapWidth">Width at which to wrap, or null for a single line.</param>
+    public static Size Measure(HDC dc, HFONT handle, string text, FontStyle font, int? wrapWidth = null)
     {
         if (string.IsNullOrEmpty(text)) return Size.Empty;
 
@@ -141,7 +147,7 @@ internal static class GdiText
 
         try
         {
-            var native = new RECT { left = 0, top = 0, right = 0, bottom = 0 };
+            var native = new RECT { right = wrapWidth ?? 0 };
 
             unsafe
             {
@@ -153,10 +159,8 @@ internal static class GdiText
                         p,
                         text.Length,
                         ref native,
-                        DRAW_TEXT_FORMAT.DT_CALCRECT |
-                        DRAW_TEXT_FORMAT.DT_SINGLELINE |
-                        DRAW_TEXT_FORMAT.DT_LEFT |
-                        DRAW_TEXT_FORMAT.DT_NOPREFIX);
+                        DRAW_TEXT_FORMAT.DT_CALCRECT | (wrapWidth.HasValue ? WrappedFlags :
+                            DRAW_TEXT_FORMAT.DT_SINGLELINE | DRAW_TEXT_FORMAT.DT_LEFT | DRAW_TEXT_FORMAT.DT_NOPREFIX));
 
                     if (height != 0)
                         return new Size(native.right - native.left, native.bottom - native.top);

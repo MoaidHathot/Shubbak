@@ -26,6 +26,34 @@ public interface IWidget
     VisualNode Build(IReadOnlyDictionary<string, string?> values);
 }
 
+/// <summary>Common template binding for the built-in widgets.</summary>
+public abstract class Widget(string id) : IWidget
+{
+    private IReadOnlyList<string>? _combined;
+
+    public string Id { get; } = id;
+
+    /// <summary>Literal text or a template, independent of whether the widget is a control.</summary>
+    public string? Tooltip { get; init; }
+
+    /// <summary>
+    /// A readout may name a source only in its tooltip. Include it even when a change
+    /// to conditions or a layout's pane count replaces the widget's own source list.
+    /// </summary>
+    public IReadOnlyList<string> Dependencies
+    {
+        get => Tooltip is null ? field : _combined ??=
+            [.. field.Union(Template.Dependencies(Tooltip), StringComparer.OrdinalIgnoreCase)];
+        protected set
+        {
+            field = value;
+            _combined = null;
+        }
+    } = [];
+
+    public abstract VisualNode Build(IReadOnlyDictionary<string, string?> values);
+}
+
 /// <summary>
 /// A style to use when a widget's value matches, or fails to match.
 /// </summary>
@@ -107,34 +135,20 @@ public readonly record struct WidgetCondition(
 /// battery, network, and anything driven by an external script. Declaring one takes
 /// a few lines of config and no code.
 /// </remarks>
-public sealed class TemplateWidget : IWidget
+public sealed class TemplateWidget : Widget
 {
     private readonly string _template;
     private readonly IReadOnlyList<string> _templateDependencies;
     private IReadOnlyList<WidgetCondition> _conditions = [];
 
-    public TemplateWidget(string id, string template, VisualStyle style, BoxStyle box = default)
+    public TemplateWidget(string id, string template, VisualStyle style, BoxStyle box = default) : base(id)
     {
-        Id = id;
         _template = template ?? throw new ArgumentNullException(nameof(template));
         Style = style;
         Box = box;
         _templateDependencies = Template.Dependencies(template);
         Dependencies = _templateDependencies;
     }
-
-    public string Id { get; }
-
-    /// <summary>
-    /// The sources this widget reads.
-    /// </summary>
-    /// <remarks>
-    /// Includes anything a condition tests, not only what the template renders. The
-    /// bar rebuilds a widget when one of its dependencies changes, so a condition
-    /// watching a source the template never mentions would otherwise be evaluated
-    /// once and then never again.
-    /// </remarks>
-    public IReadOnlyList<string> Dependencies { get; private set; }
 
     public VisualStyle Style { get; set; }
 
@@ -187,7 +201,7 @@ public sealed class TemplateWidget : IWidget
     /// Colours to use while the pointer is over the widget, or null to derive them.
     /// </summary>
     /// <remarks>
-    /// Only a widget with <see cref="OnClick"/> reacts to the pointer at all: the
+    /// Only a widget with a gesture changes colour under the pointer: the
     /// response is how a pointer interface admits that something is a control, and a
     /// readout that lit up when hovered would be claiming to be one. Written as
     /// <c>hover-background</c> and <c>hover-colour</c>; what is not written is derived
@@ -196,7 +210,7 @@ public sealed class TemplateWidget : IWidget
     /// </remarks>
     public VisualStyle? HoverStyle { get; set; }
 
-    public VisualNode Build(IReadOnlyDictionary<string, string?> values)
+    public override VisualNode Build(IReadOnlyDictionary<string, string?> values)
     {
         string text = Template.Render(_template, values);
         VisualStyle style = StyleFor(text, values);
@@ -206,6 +220,7 @@ public sealed class TemplateWidget : IWidget
             Id = Id,
             Kind = VisualKind.Text,
             Text = text,
+            Tooltip = Template.RenderTooltip(Tooltip, values),
             Style = style,
             Box = Box,
             Visible = !HideWhenEmpty || text.Length > 0,
@@ -269,14 +284,9 @@ public sealed class TemplateWidget : IWidget
 /// commands. Clicking a workspace sends the same <c>focus --workspace</c> command a
 /// keybinding would, so the two cannot diverge.
 /// </remarks>
-public sealed class WorkspacesWidget : IWidget
+public sealed class WorkspacesWidget : Widget
 {
-    public WorkspacesWidget(string id) => Id = id;
-
-    public string Id { get; }
-
-    /// <summary>Rebuilt whenever the workspace list changes.</summary>
-    public IReadOnlyList<string> Dependencies => ["workspaces"];
+    public WorkspacesWidget(string id) : base(id) => Dependencies = ["workspaces"];
 
     /// <summary>Style for the workspace showing on this monitor.</summary>
     public VisualStyle ActiveStyle { get; set; } = VisualStyle.Default;
@@ -329,7 +339,7 @@ public sealed class WorkspacesWidget : IWidget
     /// </summary>
     public bool Scrolls { get; set; } = true;
 
-    public VisualNode Build(IReadOnlyDictionary<string, string?> values)
+    public override VisualNode Build(IReadOnlyDictionary<string, string?> values)
     {
         ArgumentNullException.ThrowIfNull(values);
 
@@ -375,6 +385,7 @@ public sealed class WorkspacesWidget : IWidget
                 Id = $"{Id}.{entry.Name}",
                 Kind = VisualKind.Text,
                 Text = entry.Label,
+                Tooltip = Template.RenderTooltip(Tooltip, values, entry),
                 Style = style,
                 Box = ItemBox,
 
@@ -530,27 +541,23 @@ public sealed class WorkspacesWidget : IWidget
 }
 
 /// <summary>A fixed or flexible gap.</summary>
-public sealed class SpacerWidget : IWidget
+public sealed class SpacerWidget : Widget
 {
-    public SpacerWidget(string id, int? width = null, double grow = 1)
+    public SpacerWidget(string id, int? width = null, double grow = 1) : base(id)
     {
-        Id = id;
         Width = width;
         Grow = grow;
     }
-
-    public string Id { get; }
 
     public int? Width { get; }
 
     public double Grow { get; }
 
-    public IReadOnlyList<string> Dependencies => [];
-
-    public VisualNode Build(IReadOnlyDictionary<string, string?> values) => new()
+    public override VisualNode Build(IReadOnlyDictionary<string, string?> values) => new()
     {
         Id = Id,
         Kind = VisualKind.Spacer,
+        Tooltip = Template.RenderTooltip(Tooltip, values),
         Box = new BoxStyle(Width: Width, Grow: Width is null ? Grow : 0),
     };
 }

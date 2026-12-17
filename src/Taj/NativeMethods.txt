@@ -69,6 +69,11 @@ KillTimer
 GetDoubleClickTime
 WM_TIMER
 
+// Tooltips let the pointer through even while being dismissed.
+WM_NCHITTEST
+HTTRANSPARENT
+WM_CANCELMODE
+
 // Reading the input language of the window in front, and asking it to change.
 GetKeyboardLayout
 GetKeyboardLayoutList

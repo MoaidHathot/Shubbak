@@ -22,27 +22,21 @@ namespace Taj.Core.Widgets;
 /// the pill behind it changes tint.
 /// </para>
 /// </remarks>
-public sealed class GroupWidget : IWidget
+public sealed class GroupWidget : Widget
 {
     private readonly IReadOnlyList<IWidget> _children;
     private IReadOnlyList<WidgetCondition> _conditions = [];
 
-    public GroupWidget(string id, IReadOnlyList<IWidget> children, VisualStyle style, BoxStyle box = default)
+    public GroupWidget(string id, IReadOnlyList<IWidget> children, VisualStyle style, BoxStyle box = default) : base(id)
     {
-        Id = id;
         _children = children ?? throw new ArgumentNullException(nameof(children));
         Style = style;
         Box = box;
         Dependencies = ChildDependencies();
     }
 
-    public string Id { get; }
-
     /// <summary>The widgets inside, left to right.</summary>
     public IReadOnlyList<IWidget> Children => _children;
-
-    /// <summary>Everything the widgets inside read, and every source a condition tests.</summary>
-    public IReadOnlyList<string> Dependencies { get; private set; }
 
     public VisualStyle Style { get; }
 
@@ -69,7 +63,7 @@ public sealed class GroupWidget : IWidget
         }
     }
 
-    public VisualNode Build(IReadOnlyDictionary<string, string?> values)
+    public override VisualNode Build(IReadOnlyDictionary<string, string?> values)
     {
         ArgumentNullException.ThrowIfNull(values);
 
@@ -96,6 +90,7 @@ public sealed class GroupWidget : IWidget
         }
 
         node.Visible = anyVisible;
+        if (anyVisible) node.Tooltip = Template.RenderTooltip(Tooltip, values);
         node.HoverStyle = Actions.Any
             ? Hover.Fill(style, HoverStyle) with { CornerRadius = Math.Max(style.CornerRadius, 4) }
             : null;

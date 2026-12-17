@@ -29,7 +29,7 @@ namespace Taj.Core.Widgets;
 /// value is high and go back when it is not, which is the glance a bar is for.
 /// </para>
 /// </remarks>
-public sealed class SparklineWidget : IWidget
+public sealed class SparklineWidget : Widget
 {
     /// <param name="id">The widget's id, for styling and hit testing.</param>
     /// <param name="source">The source whose value is the list of readings.</param>
@@ -37,14 +37,13 @@ public sealed class SparklineWidget : IWidget
     /// <param name="height">The graph's height in device-independent pixels.</param>
     /// <param name="style">Line colour as the foreground, and a pill behind the graph as the background.</param>
     /// <param name="box">Padding around the graph, inside the pill.</param>
-    public SparklineWidget(string id, string source, int width, int height, VisualStyle style, BoxStyle box = default)
+    public SparklineWidget(string id, string source, int width, int height, VisualStyle style, BoxStyle box = default) : base(id)
     {
         ArgumentException.ThrowIfNullOrEmpty(id);
         ArgumentException.ThrowIfNullOrEmpty(source);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
 
-        Id = id;
         Source = source;
         Width = width;
         Height = height;
@@ -53,16 +52,12 @@ public sealed class SparklineWidget : IWidget
         Dependencies = [source];
     }
 
-    public string Id { get; }
-
     /// <summary>The source read: a list of numbers, oldest first.</summary>
     public string Source { get; }
 
     public int Width { get; }
 
     public int Height { get; }
-
-    public IReadOnlyList<string> Dependencies { get; private set; }
 
     /// <summary>Line colour as the foreground; a pill behind the graph as the background.</summary>
     public VisualStyle Style { get; set; }
@@ -114,7 +109,7 @@ public sealed class SparklineWidget : IWidget
 
     private IReadOnlyList<WidgetCondition> _conditions = [];
 
-    public VisualNode Build(IReadOnlyDictionary<string, string?> values)
+    public override VisualNode Build(IReadOnlyDictionary<string, string?> values)
     {
         ArgumentNullException.ThrowIfNull(values);
 
@@ -127,6 +122,7 @@ public sealed class SparklineWidget : IWidget
         {
             Id = Id,
             Kind = VisualKind.Shape,
+            Tooltip = Template.RenderTooltip(Tooltip, values),
             Style = style,
             Box = Box with
             {

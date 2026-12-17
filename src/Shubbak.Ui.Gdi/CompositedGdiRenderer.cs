@@ -77,13 +77,17 @@ public sealed unsafe class CompositedGdiRenderer : IRenderer, IImageRenderer, IS
 
     // ---- measurement -------------------------------------------------------
 
-    /// <inheritdoc cref="GdiText.Measure"/>
+    /// <inheritdoc/>
     public Size Measure(string text, FontStyle font)
     {
         if (string.IsNullOrEmpty(text)) return Size.Empty;
 
         return GdiText.Measure(_measureDc, GetFont(font), text, font);
     }
+
+    /// <summary>Measures a paragraph in the same bounds as <see cref="DrawWrappedText"/>.</summary>
+    public Size MeasureWrapped(string text, FontStyle font, int maxWidth) =>
+        GdiText.Measure(_measureDc, GetFont(font), text, font, Math.Max(1, maxWidth));
 
     // ---- frame -------------------------------------------------------------
 
@@ -181,7 +185,14 @@ public sealed unsafe class CompositedGdiRenderer : IRenderer, IImageRenderer, IS
         }
     }
 
-    public void DrawText(string text, Rect rect, Colour colour, FontStyle font)
+    public void DrawText(string text, Rect rect, Colour colour, FontStyle font) =>
+        DrawText(text, rect, colour, font, wrap: false);
+
+    /// <summary>Draws a paragraph with line breaks and word wrapping.</summary>
+    public void DrawWrappedText(string text, Rect rect, Colour colour, FontStyle font) =>
+        DrawText(text, rect, colour, font, wrap: true);
+
+    private void DrawText(string text, Rect rect, Colour colour, FontStyle font, bool wrap)
     {
         if (string.IsNullOrEmpty(text) || rect.IsEmpty || colour.IsTransparent || _glyphs.Bits is null) return;
 
@@ -208,7 +219,7 @@ public sealed unsafe class CompositedGdiRenderer : IRenderer, IImageRenderer, IS
                 bottom = local.Bottom,
             };
 
-            GdiText.Draw(_glyphs.Dc, text, ref native);
+            GdiText.Draw(_glyphs.Dc, text, ref native, wrap);
         }
         finally
         {

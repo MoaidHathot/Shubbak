@@ -121,8 +121,9 @@ public sealed class FlexLayout
 
     // ---- pass two: place ---------------------------------------------------
 
-    private void Place(VisualNode node, Rect bounds)
+    private void Place(VisualNode node, Rect bounds, VisualNode? parent = null)
     {
+        node.Parent = parent;
         node.Rect = bounds;
 
         if (!node.Visible || node.Children.Count == 0) return;
@@ -196,7 +197,7 @@ public sealed class FlexLayout
                 ? new Rect(mainStart, crossStart, mainSize, crossSize)
                 : new Rect(crossStart, mainStart, crossSize, mainSize);
 
-            Place(child, childBounds);
+            Place(child, childBounds, node);
 
             position += sizes[i] + node.Gap + extraGap;
         }

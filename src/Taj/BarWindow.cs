@@ -121,6 +121,8 @@ public sealed class BarWindow : CompanionWindow
     private bool _appbarRegistered;
     private bool _refusalReported;
     private VisualNode? _hovered;
+    private readonly TooltipHover _tooltip = new();
+    private TooltipWindow? _tooltipWindow;
 
     /// <summary>Raised when a widget is clicked, with the command to run.</summary>
     public event Action<string>? CommandRequested;
@@ -169,7 +171,7 @@ public sealed class BarWindow : CompanionWindow
         _layout = new FlexLayout(_renderer);
 
         RegisterAppbar();
-        HonourAlpha();
+        HonourAlpha(Hwnd);
         ApplyLook(profile);
 
         ShowWithoutActivating();
@@ -199,12 +201,9 @@ public sealed class BarWindow : CompanionWindow
         VisualScaling.Scale(_tree, _scale);
         _layout.Arrange(_tree, _bounds with { X = 0, Y = 0 });
 
-        // The hovered node belongs to the tree that was just thrown away. Found again
-        // by id in the new one, or the highlight lasted exactly until the clock next
-        // ticked - half a second - and the hand cursor stayed while the pill went
-        // flat, which read as the bar changing its mind about whether it was a control.
-        if (_hovered is { } stale)
-            _hovered = _tree.SelfAndDescendants().FirstOrDefault(n => n.HoverStyle is not null && n.Id == stale.Id);
+        // Clock ticks replace the whole tree. Hit-test again even for readouts, and
+        // by position: an id like "text" can belong to a dozen different pills.
+        if (_lastMouse.X >= 0) UpdatePointer(_lastMouse.X, _lastMouse.Y, rebuilt: true);
 
         if (Log.IsEnabled(LogLevel.Debug))
         {
@@ -256,6 +255,7 @@ public sealed class BarWindow : CompanionWindow
     /// <summary>Moves the window and re-reserves its strip.</summary>
     private void Place(Rect strip, Rect bounds)
     {
+        OnMouseLeave();
         _requestedStrip = strip;
         _strip = strip;
         _bounds = bounds;
@@ -303,6 +303,7 @@ public sealed class BarWindow : CompanionWindow
         if (strip == _requestedStrip && !rescaled) return false;
 
         if (strip != _requestedStrip) Place(strip, bounds);
+        else OnMouseLeave();
 
         // The tree was laid out for the old width, or the old scale. Dropping it makes
         // the next Update rebuild, whether or not the model has changed.
@@ -340,11 +341,17 @@ public sealed class BarWindow : CompanionWindow
     protected override void OnMouseMove(int x, int y)
     {
         _lastMouse = (x, y);
+        UpdatePointer(x, y, rebuilt: false);
+    }
 
-        VisualNode? hovered = Interactive(_tree is null ? null : BarModel.HitTest(_tree, x, y));
+    private void UpdatePointer(int x, int y, bool rebuilt)
+    {
+        (VisualNode? hovered, VisualNode? tip) = _tree is null ? default : BarModel.HoverAt(_tree, x, y);
+        ApplyTooltip(_tooltip.PointAt(tip, rebuilt));
 
         if (ReferenceEquals(hovered, _hovered)) return;
 
+        bool cursorChanged = (_hovered is null) != (hovered is null);
         _hovered = hovered;
 
         // The cursor as well as the highlight. WM_SETCURSOR arrives before the
@@ -352,14 +359,16 @@ public sealed class BarWindow : CompanionWindow
         // behind - and the last movement before the pointer comes to rest is the one
         // that shows. Setting it here, after the highlight moved, is what makes the
         // pointer at rest over a pill a hand and at rest beside one an arrow.
-        PInvoke.SetCursor(PInvoke.LoadCursor(HINSTANCE.Null, hovered is not null ? PInvoke.IDC_HAND : PInvoke.IDC_ARROW));
+        if (cursorChanged)
+            PInvoke.SetCursor(PInvoke.LoadCursor(HINSTANCE.Null, hovered is not null ? PInvoke.IDC_HAND : PInvoke.IDC_ARROW));
 
-        PInvoke.InvalidateRect(Hwnd, (RECT?)null, false);
+        if (!rebuilt) PInvoke.InvalidateRect(Hwnd, (RECT?)null, false);
     }
 
     protected override void OnMouseLeave()
     {
         _lastMouse = (-1, -1);
+        ApplyTooltip(_tooltip.PointAt(null));
 
         if (_hovered is null) return;
 
@@ -371,15 +380,27 @@ public sealed class BarWindow : CompanionWindow
     /// <summary>The hand over anything that can be clicked; see <see cref="CompanionWindow"/>.</summary>
     protected override bool ShowsHandCursor => _hovered is not null;
 
-    /// <summary>The nearest ancestor that reacts to the pointer, if any.</summary>
-    private VisualNode? Interactive(VisualNode? node)
+    private const nuint TooltipTimer = 2;
+
+    private unsafe void ApplyTooltip(TooltipChange change)
     {
-        if (_tree is null) return null;
-
-        for (VisualNode? current = node; current is not null; current = FindParent(_tree, current))
-            if (current.HoverStyle is not null) return current;
-
-        return null;
+        switch (change)
+        {
+            case TooltipChange.Wait:
+                // Reusing the id resets the delay when moving between adjacent tips.
+                _tooltipWindow?.Hide();
+                _ = PInvoke.SetTimer(Hwnd, TooltipTimer, 450, null);
+                break;
+            case TooltipChange.Show:
+                if (_tooltip.ShownText is not { } text) break;
+                _tooltipWindow ??= new TooltipWindow();
+                _tooltipWindow.Display(text, _lastMouse.X, _bounds, _monitor, _model.Profile, _scale);
+                break;
+            case TooltipChange.Hide:
+                PInvoke.KillTimer(Hwnd, TooltipTimer);
+                _tooltipWindow?.Hide();
+                break;
+        }
     }
 
     /// <summary>Where the pointer last was, for the wheel, which Windows reports in screen coordinates.</summary>
@@ -391,11 +412,12 @@ public sealed class BarWindow : CompanionWindow
     /// </summary>
     private readonly ClickArbiter _clicks = new();
 
-    /// <summary>The timer that ends a held click's wait; one per window, so one id.</summary>
+    /// <summary>The timer that ends a held click's wait, independent of the tooltip delay.</summary>
     private const nuint HeldClickTimer = 1;
 
     protected override void OnMouseDown(MouseButton button, int x, int y)
     {
+        ApplyTooltip(_tooltip.Dismiss());
         if (button != MouseButton.Left)
         {
             Perform(x, y, button == MouseButton.Right ? static n => n.OnRightClick : static n => n.OnMiddleClick);
@@ -436,6 +458,7 @@ public sealed class BarWindow : CompanionWindow
             return;
         }
 
+        ApplyTooltip(_tooltip.Dismiss());
         PInvoke.KillTimer(Hwnd, HeldClickTimer);
 
         string? command = _clicks.DoubleClick(Resolve(x, y, static n => n.OnClick), Resolve(x, y, static n => n.OnDoubleClick));
@@ -459,6 +482,7 @@ public sealed class BarWindow : CompanionWindow
     {
         if (delta == 0) return;
 
+        ApplyTooltip(_tooltip.Dismiss());
         Perform(_lastMouse.X, _lastMouse.Y, delta > 0 ? static n => n.OnScrollUp : static n => n.OnScrollDown);
     }
 
@@ -477,18 +501,10 @@ public sealed class BarWindow : CompanionWindow
     {
         if (x < 0 || _tree is null || BarModel.HitTest(_tree, x, y) is not { } node) return null;
 
-        for (VisualNode? current = node; current is not null; current = FindParent(_tree, current))
+        for (VisualNode? current = node; current is not null; current = current.Parent)
         {
             if (command(current) is { Length: > 0 } run) return run;
         }
-
-        return null;
-    }
-
-    private static VisualNode? FindParent(VisualNode root, VisualNode child)
-    {
-        foreach (VisualNode candidate in root.SelfAndDescendants())
-            if (candidate.Children.Contains(child)) return candidate;
 
         return null;
     }
@@ -589,6 +605,7 @@ public sealed class BarWindow : CompanionWindow
     /// </remarks>
     private void FollowTheShell(Rect granted)
     {
+        OnMouseLeave();
         int margin = VisualScaling.Scale(Math.Max(0, _model.Profile.Margin), _scale);
 
         _strip = granted;
@@ -837,6 +854,8 @@ public sealed class BarWindow : CompanionWindow
     /// </remarks>
     private void OnFullScreenApp(bool opening)
     {
+        if (opening) OnMouseLeave();
+
         // HWND_BOTTOM = 1, HWND_TOP = 0. Sentinels rather than real handles.
         var band = new HWND(opening ? 1 : 0);
 
@@ -872,7 +891,7 @@ public sealed class BarWindow : CompanionWindow
     /// the profile's business, and a profile switch needs no window work.
     /// </para>
     /// </remarks>
-    private void HonourAlpha()
+    internal static void HonourAlpha(HWND hwnd)
     {
         HRGN empty = PInvoke.CreateRectRgn(0, 0, -1, -1);
 
@@ -885,7 +904,7 @@ public sealed class BarWindow : CompanionWindow
 
         // Failure is ignored: without composition there is no transparency to have,
         // and the bar draws opaque over its own background as it always did.
-        _ = PInvoke.DwmEnableBlurBehindWindow(Hwnd, in blur);
+        _ = PInvoke.DwmEnableBlurBehindWindow(hwnd, in blur);
 
         if (!empty.IsNull) PInvoke.DeleteObject(empty);
     }
@@ -1018,6 +1037,15 @@ public sealed class BarWindow : CompanionWindow
                 OnHeldClickElapsed();
                 return true;
 
+            case PInvoke.WM_TIMER when wParam == TooltipTimer:
+                PInvoke.KillTimer(Hwnd, TooltipTimer);
+                ApplyTooltip(_tooltip.Elapsed());
+                return true;
+
+            case PInvoke.WM_CANCELMODE:
+                ApplyTooltip(_tooltip.Dismiss());
+                return false;
+
             default:
                 return false;
         }
@@ -1027,6 +1055,9 @@ public sealed class BarWindow : CompanionWindow
     {
         if (!Exists) return;
 
+        ApplyTooltip(_tooltip.PointAt(null));
+        _tooltipWindow?.Dispose();
+        _tooltipWindow = null;
         UnregisterAppbar();
 
         _renderer?.Dispose();

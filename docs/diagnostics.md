@@ -145,7 +145,7 @@ code, not the page.
 | `TAJ0019` | Warning | Unknown setting on a rule; it will be ignored. |
 | `TAJ0020` | Warning | Bar rule matches on context '{context}', which the contexts section does not declare;  |
 | `TAJ0021` | Warning | '{source}' reads context '{name}', which the contexts section does not declare; it will always be empty. |
-| `TAJ0022` | Warning | '{id}' has a hover colour but no on-click; only a clickable widget reacts to the pointer. |
+| `TAJ0022` | Warning | '{id}' has a hover colour but no on-click; only a control changes colour on hover. |
 | `TAJ0023` | Warning | '{id}' has {key}="{command}", which the bar cannot perform: {problem} |
 | `TAJ0024` | Warning | Unknown backdrop '{text}'; the bar will have none. |
 | `TAJ0025` | Warning | '{name}' must be a whole number of pixels. |
@@ -169,6 +169,7 @@ code, not the page.
 | `TAJ0043` | Warning | 'inset' is {inset}, which leaves no room for the widgets in a bar {height} high; they are not inset. |
 | `TAJ0044` | Warning | Group '{id}' holds no widgets; it will never show. |
 | `TAJ0045` | Warning | A 'when' block on group '{id}' names no source; a group has no text of its own to match. |
+| `TAJ0046` | Warning | A tooltip needs text or a template. |
 
 ## DAL - The palette
 

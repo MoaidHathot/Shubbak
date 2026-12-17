@@ -68,6 +68,9 @@ public sealed record BarProfile(
     Edges Padding,
     IReadOnlyList<BarZone> Zones)
 {
+    /// <summary>The fallback tooltip template for the whole bar.</summary>
+    public string? Tooltip { get; init; }
+
     /// <summary>What the compositor draws behind translucent pixels.</summary>
     public BarBackdrop Backdrop { get; init; } = BarBackdrop.None;
 
@@ -147,6 +150,9 @@ public sealed record BarZone(
     int Gap,
     IReadOnlyList<IWidget> Widgets)
 {
+    /// <summary>The fallback tooltip template for this zone, including its gaps.</summary>
+    public string? Tooltip { get; init; }
+
     /// <summary>
     /// What is drawn behind the zone's widgets: nothing, unless the zone is an island.
     /// </summary>
@@ -211,10 +217,14 @@ public sealed class BarModel : IDisposable
     {
         HashSet<string> keys = new(StringComparer.OrdinalIgnoreCase);
 
+        if (profile.Tooltip is { } tip) keys.UnionWith(Template.Dependencies(tip));
+
         foreach (BarZone zone in profile.Zones)
+        {
+            if (zone.Tooltip is { } zoneTip) keys.UnionWith(Template.Dependencies(zoneTip));
             foreach (IWidget widget in zone.Widgets)
-                foreach (string key in widget.Dependencies)
-                    keys.Add(key);
+                keys.UnionWith(widget.Dependencies);
+        }
 
         return keys;
     }
@@ -437,6 +447,7 @@ public sealed class BarModel : IDisposable
         var root = new VisualNode
         {
             Id = "bar",
+            Tooltip = Template.RenderTooltip(profile.Tooltip, snapshot),
             Kind = VisualKind.Container,
             Direction = FlexDirection.Row,
             Align = AlignItems.Stretch,
@@ -449,6 +460,7 @@ public sealed class BarModel : IDisposable
             var container = new VisualNode
             {
                 Id = zone.Id,
+                Tooltip = Template.RenderTooltip(zone.Tooltip, snapshot),
                 Kind = VisualKind.Container,
                 Direction = FlexDirection.Row,
                 Justify = zone.Justify,
@@ -514,6 +526,22 @@ public sealed class BarModel : IDisposable
         if (bottom > top && tree.Rect.Contains(x, y)) y = Math.Clamp(y, top, bottom - 1);
 
         return tree.HitTest(x, y);
+    }
+
+    /// <summary>
+    /// The closest highlight and tooltip can belong to different nodes: a label
+    /// with its own description inside a clickable group still lights up the group.
+    /// </summary>
+    public static (VisualNode? Highlight, VisualNode? Tooltip) HoverAt(VisualNode tree, int x, int y)
+    {
+        VisualNode? highlight = null, tip = null;
+        for (VisualNode? node = HitTest(tree, x, y); node is not null; node = node.Parent)
+        {
+            if (node.HoverStyle is not null) highlight ??= node;
+            if (!string.IsNullOrWhiteSpace(node.Tooltip)) tip ??= node;
+            if (highlight is not null && tip is not null) break;
+        }
+        return (highlight, tip);
     }
 
     public void Dispose()

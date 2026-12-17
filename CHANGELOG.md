@@ -17,6 +17,9 @@ schedule and breaking either is a different kind of event:
 
 ### Added
 
+- **Optional tooltips in Taj.** Put `tooltip="..."` on any widget, group, zone or
+  profile. Show the full title behind a short label, explain a button, or name the
+  workspace under the pointer. Tooltips accept live values and filters.
 - **Undo the last layout edit** with `shubbak undo-layout` or the command in Dalil.
   Each workspace remembers one edit, including a drag or a whole held resize key.
 - **Explain a shortcut** from Dalil's `?` list or `shubbak explain-key <chord>`.

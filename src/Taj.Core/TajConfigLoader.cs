@@ -421,13 +421,13 @@ public static class TajConfigLoader
     private static readonly string[] KnownProfileKeys =
     [
         "extends", "edge", "height", "background", "foreground", "font", "font-size", "padding", "zone",
-        "backdrop", "margin", "radius", "border", "inset",
+        "backdrop", "margin", "radius", "border", "inset", "tooltip",
     ];
 
     /// <summary>What may appear inside a <c>zone</c>: its settings, and the widgets.</summary>
     private static readonly string[] KnownZoneKeys =
     [
-        "justify", "grow", "gap", "background", "radius", "border", "padding",
+        "justify", "grow", "gap", "background", "radius", "border", "padding", "tooltip",
         "workspaces", "spacer", "text", "icon", "sparkline", "meter", "layout", "group",
     ];
 
@@ -437,7 +437,7 @@ public static class TajConfigLoader
     /// write one or the other and being told off for either would be absurd.
     /// </remarks>
     private static readonly string[] CommonWidgetKeys =
-        ["id", "font", "font-size", "bold", "italic", "colour", "color", "background", "radius", "min-width", "max-width"];
+        ["id", "font", "font-size", "bold", "italic", "colour", "color", "background", "radius", "min-width", "max-width", "tooltip"];
 
     private static readonly string[] KnownWorkspacesKeys =
     [
@@ -496,16 +496,17 @@ public static class TajConfigLoader
 
     private static readonly string[] KnownBarRuleKeys = ["use", "workspace", "monitor", "context"];
 
-    /// <summary>The widget nodes of one kind in a zone, including those inside its groups, however deep.</summary>
-    private static IEnumerable<KdlNode> WidgetNodes(KdlNode container, string name)
+    /// <summary>The widgets of a zone, including those inside its groups, however deep.</summary>
+    private static IEnumerable<KdlNode> WidgetNodes(KdlNode container)
     {
         foreach (KdlNode child in container.Children)
         {
-            if (child.Name == name) yield return child;
+            if (KnownKeysFor(child.Name) is null) continue;
+            yield return child;
 
             if (child.Name == "group")
             {
-                foreach (KdlNode nested in WidgetNodes(child, name)) yield return nested;
+                foreach (KdlNode nested in WidgetNodes(child)) yield return nested;
             }
         }
     }
@@ -540,11 +541,15 @@ public static class TajConfigLoader
     {
         foreach (KdlNode profile in bar.ChildrenNamed("profile"))
         {
+            CheckTooltip(profile);
             foreach (KdlNode zone in profile.ChildrenNamed("zone"))
             {
-                foreach (KdlNode widget in WidgetNodes(zone, "text"))
+                CheckTooltip(zone);
+                foreach (KdlNode widget in WidgetNodes(zone))
                 {
-                    if ((SettingText(widget, "template") ?? widget.Argument(0)?.AsString()) is { } template)
+                    CheckTooltip(widget);
+                    if (widget.Name is not ("text" or "group")) continue;
+                    if (widget.Name == "text" && (SettingText(widget, "template") ?? widget.Argument(0)?.AsString()) is { } template)
                     {
                         foreach (string source in Template.Dependencies(template))
                             Check(source, Setting(widget, "template")?.Span ?? widget.Span);
@@ -555,16 +560,13 @@ public static class TajConfigLoader
                         if (Setting(condition, "of") is { } of) Check(of.AsString(), of.Span);
                     }
                 }
-
-                // A group's own conditions name their sources the same way.
-                foreach (KdlNode group in WidgetNodes(zone, "group"))
-                {
-                    foreach (KdlNode condition in group.ChildrenNamed("when"))
-                    {
-                        if (Setting(condition, "of") is { } of) Check(of.AsString(), of.Span);
-                    }
-                }
             }
+        }
+
+        void CheckTooltip(KdlNode node)
+        {
+            if (Setting(node, "tooltip") is not { StringValue: { } text } value) return;
+            foreach (string source in Template.Dependencies(text)) Check(source, value.Span);
         }
 
         void Check(string source, TextSpan span)
@@ -625,8 +627,9 @@ public static class TajConfigLoader
         {
             foreach (KdlNode zone in profile.ChildrenNamed("zone"))
             {
-                foreach (KdlNode widget in WidgetNodes(zone, "sparkline"))
+                foreach (KdlNode widget in WidgetNodes(zone))
                 {
+                    if (widget.Name != "sparkline") continue;
                     KdlValue? written = Setting(widget, "source") ?? widget.Argument(0);
                     if (written is null) continue;
 
@@ -730,6 +733,19 @@ public static class TajConfigLoader
 
     private static string? SettingText(KdlNode node, string name) =>
         Setting(node, name)?.AsString();
+
+    private static string? ParseTooltip(KdlNode node, List<Diagnostic> diagnostics)
+    {
+        KdlNode? child = node.Child("tooltip");
+        KdlValue? value = child is null ? node.Property("tooltip") : child.Argument(0);
+        if (child is null && value is null) return null;
+        if (value is { Kind: KdlValueKind.Text }) return value.StringValue;
+
+        diagnostics.Add(Diagnostic.Warning(
+            "TAJ0046", "A tooltip needs text or a template.", value?.Span ?? child?.Span ?? node.Span,
+            "Write tooltip=\"Click to switch layouts\" or tooltip=\"{{ window.title }}\"."));
+        return null;
+    }
 
     private static int? SettingInt(KdlNode node, string name) =>
         Setting(node, name) is { } value && value.TryAsInt(out int result) ? result : null;
@@ -867,6 +883,7 @@ public static class TajConfigLoader
 
         return new BarProfile(name, edge, height, background, Edges.Symmetric(padding, inset), zones)
         {
+            Tooltip = ParseTooltip(node, diagnostics) ?? parent?.Tooltip,
             Backdrop = ParseBackdrop(node, diagnostics) ?? parent?.Backdrop ?? BarBackdrop.None,
             Margin = NonNegative(node, "margin", diagnostics) ?? parent?.Margin ?? 0,
             Radius = NonNegative(node, "radius", diagnostics) ?? parent?.Radius ?? 0,
@@ -1017,7 +1034,12 @@ public static class TajConfigLoader
             if (widget is not null) widgets.Add(widget);
         }
 
-        return new BarZone(id, justify, grow, gap, widgets) { Style = island, Padding = islandPadding };
+        return new BarZone(id, justify, grow, gap, widgets)
+        {
+            Style = island,
+            Padding = islandPadding,
+            Tooltip = ParseTooltip(node, diagnostics),
+        };
     }
 
     /// <summary>
@@ -1181,6 +1203,7 @@ public static class TajConfigLoader
         KdlNode node, Colour foreground, FontStyle font, List<Diagnostic> diagnostics)
     {
         string id = SettingText(node, "id") ?? node.Name;
+        string? tooltip = ParseTooltip(node, diagnostics);
 
         // Typography per widget, not only per profile. The model and the renderer
         // have always supported size, weight and slant - the built-in default profile
@@ -1251,6 +1274,7 @@ public static class TajConfigLoader
 
                 return new WorkspacesWidget(id)
                 {
+                    Tooltip = tooltip,
                     ActiveStyle = activeStyle,
                     FocusedStyle = focusedStyle,
                     OccupiedStyle = style,
@@ -1278,7 +1302,7 @@ public static class TajConfigLoader
                 return new SpacerWidget(
                     id,
                     SettingInt(node, "width"),
-                    SettingDouble(node, "grow") ?? 1);
+                    SettingDouble(node, "grow") ?? 1) { Tooltip = tooltip };
 
             case "text":
             {
@@ -1301,7 +1325,7 @@ public static class TajConfigLoader
                 {
                     diagnostics.Add(Diagnostic.Warning(
                         "TAJ0022",
-                        $"'{id}' has a hover colour but no on-click; only a clickable widget reacts to the pointer.",
+                        $"'{id}' has a hover colour but no on-click; only a control changes colour on hover.",
                         node.Span,
                         "Add on-click=\"...\" to make it a control, or drop the hover settings."));
                 }
@@ -1313,6 +1337,7 @@ public static class TajConfigLoader
 
                 return new TemplateWidget(id, template, style, box with { Padding = padding })
                 {
+                    Tooltip = tooltip,
                     Actions = actions,
                     Conditions = ParseConditions(node, style, widgetFont, diagnostics),
                     HoverStyle = hoverBackground is null && hoverForeground is null
@@ -1360,6 +1385,7 @@ public static class TajConfigLoader
                 // the pill a clickable icon gains on hover is a square around it.
                 return new IconWidget(id, source, size, style, box with { Padding = Edges.All(4) })
                 {
+                    Tooltip = tooltip,
                     Actions = actions,
                     HoverStyle = WrittenHover(node),
                 };
@@ -1382,6 +1408,7 @@ public static class TajConfigLoader
                 // transparent-aware, so a graph may be a line, a mass, or both.
                 return new SparklineWidget(id, source, width, height, style, box with { Padding = Edges.All(2) })
                 {
+                    Tooltip = tooltip,
                     Thickness = Positive(node, "thickness", diagnostics) ?? 1,
                     Fill = ParseColour(SettingText(node, "fill")) ?? Colour.Transparent,
                     Min = floor,
@@ -1429,6 +1456,7 @@ public static class TajConfigLoader
 
                 return new MeterWidget(id, source, meterStyle)
                 {
+                    Tooltip = tooltip,
                     Shape = shape,
                     Width = Positive(node, "width", diagnostics) ?? 60,
                     Height = Positive(node, "height", diagnostics) ?? 6,
@@ -1462,6 +1490,7 @@ public static class TajConfigLoader
                 // hover is a square around it.
                 var widget = new LayoutWidget(id, width, height, style, box with { Padding = Edges.All(4) })
                 {
+                    Tooltip = tooltip,
                     Source = SettingText(node, "source") ?? LayoutWidget.DefaultSource,
                     Gap = NonNegative(node, "gap", diagnostics) ?? 1,
                     Panes = panes,
@@ -1518,6 +1547,7 @@ public static class TajConfigLoader
                     style,
                     box with { Padding = Edges.Symmetric(NonNegative(node, "padding", diagnostics) ?? 0, 0) })
                 {
+                    Tooltip = tooltip,
                     Gap = NonNegative(node, "gap", diagnostics) ?? 0,
                     Actions = ParsePointerActions(node, id, diagnostics),
                     Conditions = [.. ParseConditions(node, style, widgetFont, diagnostics).Where(c => c.Source is not null)],

@@ -30,7 +30,7 @@ namespace Taj.Core.Widgets;
 /// focused.
 /// </para>
 /// </remarks>
-public sealed class IconWidget : IWidget
+public sealed class IconWidget : Widget
 {
     private string? _lastValue;
     private ImageBitmap? _lastImage;
@@ -40,13 +40,12 @@ public sealed class IconWidget : IWidget
     /// <param name="size">The square the icon is drawn in, in pixels.</param>
     /// <param name="style">Background and corners, for a pill behind the icon.</param>
     /// <param name="box">Padding around the picture, inside the pill.</param>
-    public IconWidget(string id, string source, int size, VisualStyle style, BoxStyle box = default)
+    public IconWidget(string id, string source, int size, VisualStyle style, BoxStyle box = default) : base(id)
     {
         ArgumentException.ThrowIfNullOrEmpty(id);
         ArgumentException.ThrowIfNullOrEmpty(source);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(size);
 
-        Id = id;
         Source = source;
         Size = size;
         Style = style;
@@ -54,15 +53,11 @@ public sealed class IconWidget : IWidget
         Dependencies = [source];
     }
 
-    public string Id { get; }
-
     /// <summary>The source read: <c>window.icon</c> unless config says otherwise.</summary>
     public string Source { get; }
 
     /// <summary>The side of the square the picture is drawn in.</summary>
     public int Size { get; }
-
-    public IReadOnlyList<string> Dependencies { get; }
 
     public VisualStyle Style { get; set; }
 
@@ -81,7 +76,7 @@ public sealed class IconWidget : IWidget
     /// <summary>Colours while the pointer is over it, when it is clickable and they were written.</summary>
     public VisualStyle? HoverStyle { get; set; }
 
-    public VisualNode Build(IReadOnlyDictionary<string, string?> values)
+    public override VisualNode Build(IReadOnlyDictionary<string, string?> values)
     {
         ArgumentNullException.ThrowIfNull(values);
 
@@ -93,6 +88,7 @@ public sealed class IconWidget : IWidget
             Id = Id,
             Kind = VisualKind.Image,
             Image = image,
+            Tooltip = Template.RenderTooltip(Tooltip, values),
             Style = Style,
             Box = Box with
             {

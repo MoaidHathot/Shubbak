@@ -30,7 +30,20 @@ public static class Template
     /// <summary>Renders a template against the given values.</summary>
     /// <param name="template">Text containing <c>{{ ... }}</c> placeholders.</param>
     /// <param name="values">Source name to current value.</param>
-    public static string Render(string template, IReadOnlyDictionary<string, string?> values)
+    public static string Render(string template, IReadOnlyDictionary<string, string?> values) =>
+        Render(template, values, null);
+
+    /// <summary>Blank templates leave the target free to inherit its containing pill's tooltip.</summary>
+    internal static string? RenderTooltip(string? template, IReadOnlyDictionary<string, string?> values,
+        WorkspacesWidget.WorkspaceEntry? entry = null)
+    {
+        if (template is null) return null;
+        string text = Render(template, values, entry);
+        return string.IsNullOrWhiteSpace(text) ? null : text;
+    }
+
+    private static string Render(string template, IReadOnlyDictionary<string, string?> values,
+        WorkspacesWidget.WorkspaceEntry? entry)
     {
         ArgumentNullException.ThrowIfNull(template);
         ArgumentNullException.ThrowIfNull(values);
@@ -62,7 +75,7 @@ public static class Template
                 break;
             }
 
-            output.Append(Evaluate(template[(open + 2)..close], values));
+            output.Append(Evaluate(template[(open + 2)..close], values, entry));
             index = close + 2;
         }
 
@@ -101,12 +114,21 @@ public static class Template
         return names;
     }
 
-    private static string Evaluate(string expression, IReadOnlyDictionary<string, string?> values)
+    private static string Evaluate(string expression, IReadOnlyDictionary<string, string?> values,
+        WorkspacesWidget.WorkspaceEntry? entry)
     {
         string[] parts = expression.Split('|', StringSplitOptions.TrimEntries);
 
         string name = parts[0];
-        string result = values.TryGetValue(name, out string? value) ? value ?? string.Empty : string.Empty;
+
+        // The pointer can be on a different workspace from the active one. Resolve
+        // these two local names without copying the whole source map for each pill.
+        string result = name switch
+        {
+            "workspace.name" when entry is { } item => item.Name,
+            "workspace.label" when entry is { } item => item.Label,
+            _ => values.GetValueOrDefault(name) ?? string.Empty,
+        };
 
         for (int i = 1; i < parts.Length; i++) result = ApplyFilter(result, parts[i]);
 
@@ -154,7 +176,7 @@ public static class Template
             {
                 // replace:from,to
                 int comma = argument.IndexOf(',', StringComparison.Ordinal);
-                if (comma < 0) return input;
+                if (comma <= 0) return input;
 
                 return input.Replace(
                     argument[..comma], argument[(comma + 1)..], StringComparison.Ordinal);

@@ -38,30 +38,25 @@ public enum MeterShape
 /// is: a battery that has not reported is not at nought.
 /// </para>
 /// </remarks>
-public sealed class MeterWidget : IWidget
+public sealed class MeterWidget : Widget
 {
     private IReadOnlyList<WidgetCondition> _conditions = [];
 
     /// <param name="id">The widget's id, for styling and hit testing.</param>
     /// <param name="source">The source whose first number is the level.</param>
     /// <param name="style">Fill colour as the foreground, track colour as the background, corners as the radius.</param>
-    public MeterWidget(string id, string source, VisualStyle style)
+    public MeterWidget(string id, string source, VisualStyle style) : base(id)
     {
         ArgumentException.ThrowIfNullOrEmpty(id);
         ArgumentException.ThrowIfNullOrEmpty(source);
 
-        Id = id;
         Source = source;
         Style = style;
         Dependencies = [source];
     }
 
-    public string Id { get; }
-
     /// <summary>The source read.</summary>
     public string Source { get; }
-
-    public IReadOnlyList<string> Dependencies { get; private set; }
 
     /// <summary>Fill colour as the foreground, track colour as the background.</summary>
     public VisualStyle Style { get; set; }
@@ -131,7 +126,7 @@ public sealed class MeterWidget : IWidget
         return Math.Clamp((number - Min) / (Max - Min), 0, 1);
     }
 
-    public VisualNode Build(IReadOnlyDictionary<string, string?> values)
+    public override VisualNode Build(IReadOnlyDictionary<string, string?> values)
     {
         ArgumentNullException.ThrowIfNull(values);
 
@@ -144,6 +139,7 @@ public sealed class MeterWidget : IWidget
             : Bar(fraction ?? 0, style);
 
         node.Visible = fraction is not null;
+        node.Tooltip = Template.RenderTooltip(Tooltip, values);
 
         // From the node's own style rather than the widget's: a bar's hover lightens
         // its track, and a ring - whose track is an arc, not the node - gains the

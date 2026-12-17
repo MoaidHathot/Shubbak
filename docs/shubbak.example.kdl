@@ -794,7 +794,8 @@ bar {
             //
             // Set it to #false to keep all 19 visible; positional muscle memory
             // works better when the list does not move, so it is worth trying both.
-            workspaces hide-empty=#true active-background="#8dbcff" active-colour="#1e1e2e"
+            workspaces hide-empty=#true active-background="#8dbcff" active-colour="#1e1e2e" \
+                       tooltip="Switch to {{ workspace.label }} ({{ workspace.name }})"
         }
 
         zone "centre" justify="center" grow=1 {
@@ -814,7 +815,9 @@ bar {
             // Nothing marks the whole-monitor mode, because that mode covers the bar.
             text id="window-state" template="{{ window.state | state-icon }}"
 
-            text template="{{ window.title | truncate:90 }}" {
+            // Any widget can have a tooltip, with or without a click. The text on
+            // the bar is capped; the tooltip shows the whole title.
+            text template="{{ window.title | truncate:90 }}" tooltip="{{ window.title }}" {
                 when of="window.state" value="fullscreen" colour="#f9e2af"
             }
         }
@@ -911,6 +914,7 @@ bar {
             // way. `{{ layout | icon }}` in a text widget is the older indicator, a
             // box-drawing glyph per layout, for a bar that wants text.
             layout id="layout" colour="#7f849c" main-colour="#a6adc8" \
+                   tooltip="Layout: {{ layout }}\nClick for next, right-click for previous" \
                    on-click="layout --cycle" on-right-click="layout --cycle-back" {
                 when not="splith" colour="#a6e3a1"
             }
