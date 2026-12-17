@@ -324,12 +324,12 @@ public sealed class WmDaemon : IDisposable
     private long _lastMonitorSyncTicks;
 
     /// <summary>
-    /// Newly placed windows still being watched, and how many times each has been
-    /// looked at. See <see cref="WatchForDrift"/>.
+    /// Arrivals and newly shrunken tiles still being watched, and how many times
+    /// each has been checked. See <see cref="WatchForDrift"/>.
     /// </summary>
     /// <remarks>
     /// Small and short-lived: an entry exists only for the second or so after a window
-    /// is adopted, and every entry is removed after a fixed number of checks whatever
+    /// is placed, and every entry is removed after a fixed number of checks whatever
     /// the outcome. It cannot grow with the number of windows on the desktop.
     /// </remarks>
     private readonly Dictionary<nint, (long Placed, int Attempt)> _settling = [];
@@ -823,7 +823,7 @@ public sealed class WmDaemon : IDisposable
     /// tick that waits a quarter of a second to look keeps the window invisible for
     /// that long after it was ready.
     /// </param>
-    /// <param name="settling">Whether a newly adopted window is due another look.</param>
+    /// <param name="settling">Whether a placement is due another look.</param>
     /// <param name="frame">One animation frame, for a pass that wants to run now.</param>
     /// <param name="settle">The gap between looks at a settling window.</param>
     /// <param name="idle">The ceiling: how stale the world may get on a still desktop.</param>
@@ -843,7 +843,7 @@ public sealed class WmDaemon : IDisposable
         // both interrupt the wait.
         if (suspended) return Timeout.InfiniteTimeSpan;
 
-        // A window adopted moments ago is due another look. Without this the pump
+        // A window placed moments ago is due another look. Without this the pump
         // would sleep for the idle interval and the check would happen whenever
         // something else next woke it - which on a still desktop is a long time, and
         // is exactly the situation the check exists for.
@@ -853,13 +853,12 @@ public sealed class WmDaemon : IDisposable
     }
 
     /// <summary>
-    /// How long to wait when the only thing pending is a look at a new window.
+    /// How long to wait when the only thing pending is a look at a settling window.
     /// </summary>
     /// <remarks>
     /// Coarse on purpose. The settle checks are hundreds of milliseconds apart, so
     /// waking more often than this would buy nothing but wake-ups, and this path is
-    /// reached only while a window is settling - at most a second or so after one
-    /// opens.
+    /// reached only while a window is settling.
     /// </remarks>
     private static readonly TimeSpan SettleInterval = TimeSpan.FromMilliseconds(100);
 
@@ -4458,6 +4457,17 @@ public sealed class WmDaemon : IDisposable
 
         AnimationKind kind = current.IsEmpty ? AnimationKind.WindowOpen : movementKind;
 
+        // Firefox restored two windows 830 ms apart. The first one's last check
+        // was already due as it shrank to make room for the second. Give the new
+        // tile its own checks. Compare *targets*, not the actual frame: a window
+        // refusing a resize must not restart its watch on every attempted repair.
+        bool arriving = _windows.TakeArriving(handle);
+        if (arriving || (placement.Window.IsTiled && !placement.Window.IsNativeFullscreen &&
+            PlacementDrift.OverflowsTile(_committer.LastTarget(handle), placement.Rect)))
+        {
+            WatchForDrift(handle);
+        }
+
         // A window joining the layout for the first time.
         //
         // Placed rather than animated unless asked otherwise, because the rectangle it
@@ -4471,15 +4481,8 @@ public sealed class WmDaemon : IDisposable
         // so the two can be tuned apart - and even then only when the window opened
         // somewhere the motion can honestly be said to start from. See
         // OpeningIsWorthAnimating.
-        if (_windows.TakeArriving(handle))
+        if (arriving)
         {
-            // Watched for a moment after it is placed. An application that restores its
-            // own remembered geometry does so shortly after its window first appears,
-            // which is after this - and it announces that only through
-            // EVENT_OBJECT_LOCATIONCHANGE, which Shubbak does not subscribe to. See
-            // WatchForDrift.
-            WatchForDrift(handle);
-
             if (!_config.Animation.AnimateNewWindows ||
                 !OpeningIsWorthAnimating(current, placement.Window.Monitor?.Bounds))
             {
@@ -5349,7 +5352,7 @@ public sealed class WmDaemon : IDisposable
     }
 
     /// <summary>
-    /// Watches a newly placed window for a moment, in case it moves itself.
+    /// Watches a new placement for a moment, in case the application restores its own.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -5380,7 +5383,7 @@ public sealed class WmDaemon : IDisposable
         _settling[handle] = (Stopwatch.GetTimestamp(), 0);
     }
 
-    /// <summary>The moments after placement at which a new window is re-examined.</summary>
+    /// <summary>The moments after placement at which the window is re-examined.</summary>
     /// <remarks>
     /// The first is late enough that an application has shown its window and had a
     /// chance to reposition it, and early enough that a user watching the screen reads
@@ -5637,7 +5640,7 @@ public sealed class WmDaemon : IDisposable
     }
 
     /// <summary>
-    /// Re-places any newly adopted window that has since moved itself.
+    /// Re-places arrivals that moved themselves and tiles that grew back over a neighbour.
     /// </summary>
     private void SettleArrivedWindows(long now)
     {
@@ -5664,9 +5667,10 @@ public sealed class WmDaemon : IDisposable
                 continue;
             }
 
-            // Closed, or on a workspace nobody is looking at. A concealed window is
-            // parked off screen on purpose and has no business being dragged back.
-            if (!Win32Window.Exists(handle) || !window.IsOnADisplayedWorkspace)
+            // Only while the placement is ours to enforce. In particular an edge
+            // being dragged over a neighbour is a resize, not a failed placement.
+            if (!Win32Window.Exists(handle) || !window.IsOnADisplayedWorkspace ||
+                WindowNode.IsAway(window.State) || window.IsNativeFullscreen || _dragOrigin.ContainsKey(handle))
             {
                 _settling.Remove(handle);
                 continue;
@@ -5688,15 +5692,16 @@ public sealed class WmDaemon : IDisposable
             if (attempt + 1 >= s_settleChecksMs.Length) _settling.Remove(handle);
             else _settling[handle] = (placed, attempt + 1);
 
-            if (!PlacementDrift.HasEscaped(
-                    WindowCommitter.VisibleBounds(handle), window.Rect, window.Monitor?.Bounds))
+            Rect actual = WindowCommitter.VisibleBounds(handle);
+            if (!PlacementDrift.HasEscaped(actual, window.Rect, window.Monitor?.Bounds) &&
+                !(window.IsTiled && PlacementDrift.OverflowsTile(actual, window.Rect)))
             {
                 continue;
             }
 
             Log.Debug(
                 LogCategory.Layout,
-                $"0x{handle:X} moved itself after being placed; putting it back");
+                $"0x{handle:X} settled at {actual}; putting it back at {window.Rect}");
 
             // Forgetting the cached rectangle is what makes the next pass act. Without
             // it the placement is unchanged, so the committer skips the window as

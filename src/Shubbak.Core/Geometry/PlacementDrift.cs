@@ -41,6 +41,17 @@ public static class PlacementDrift
     /// </remarks>
     public const int ToleranceInPixels = 120;
 
+    /// <summary>Whether the frame is substantially too large for its tile.</summary>
+    /// <remarks>
+    /// Only for the bounded checks while a tile settles. Firefox can restore the
+    /// entire workspace width over its neighbour without moving the top-left corner.
+    /// A smaller frame covers no neighbour, and checking size on every layout would
+    /// fight applications with a minimum size on every focus change.
+    /// </remarks>
+    public static bool OverflowsTile(Rect frame, Rect tile) =>
+        !frame.IsEmpty && !tile.IsEmpty &&
+        (frame.Width - tile.Width > ToleranceInPixels || frame.Height - tile.Height > ToleranceInPixels);
+
     /// <summary>
     /// Whether a window has materially left the placement it was given.
     /// </summary>

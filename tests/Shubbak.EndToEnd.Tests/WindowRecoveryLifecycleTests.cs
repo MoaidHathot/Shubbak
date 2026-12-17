@@ -72,6 +72,49 @@ public sealed partial class WindowManagerSmokeTests
         WaitForExit(daemon, "the recovery test daemon to exit");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RestoringTheOldWidthAfterASecondWindowArrivesIsRepairedWithoutAFocusChange(bool animate)
+    {
+        MonitorSource.EnableDpiAwareness();
+        // Leave a strip above the windows, as the bar did in the Firefox report.
+        // Even a window filling the workspace must not look like native full-screen.
+        File.WriteAllText(_config, $$"""
+            general { default-layout "fibonacci"; reload-on-save #false; }
+            gaps { inner 10; outer { top 40; }; }
+            animation { enabled {{(animate ? "#true" : "#false")}}; animate-new-windows #true; }
+            workspaces { workspace "current"; }
+            rules { rule "only helpers" { match { !process "Shubbak.TestWindow"; } do { ignore; } } }
+            """);
+        using var browser = new ControlledWindow(withHiddenHelper: true);
+        Process daemon = StartRecoveryDaemon();
+        WindowInfo single = WaitForWindow(w => w.Handle == browser.Handle && w.Width > 0, "the first window's tile");
+        WaitFor(() => At(browser.Handle, single), ManageTimeout, "the first window to fill the workspace", daemon);
+
+        // Let both checks for the original placement expire. It is the split that
+        // needs checking, however long the application took to show its second window.
+        Thread.Sleep(1_200);
+        browser.SetVisible(true, helper: true);
+        WindowInfo left = WaitForWindow(w => w.Handle == browser.Handle && w.Width < single.Width, "the narrower left tile");
+        WindowInfo right = WaitForWindow(w => w.Handle == browser.HelperHandle && w.Width > 0, "the right tile");
+        Assert.Equal((single.X, single.Y, single.Height), (left.X, left.Y, left.Height));
+        // The easing tail can already be within At's rounding tolerance. A final
+        // frame still to come would undo the simulated restore even without a fix.
+        WaitFor(() => At(browser.Handle, left) && At(browser.HelperHandle, right) &&
+            Send("diagnose", "before restoring width").Data?.Contains("**Animating**: 0", StringComparison.Ordinal) == true,
+            ManageTimeout, "both tiles to land", daemon);
+
+        // Simulate the browser restoring its saved width. Observe the real frames
+        // without giving the daemon a command, click or redraw to trigger a layout.
+        new WindowCommitter().CommitOne(browser.Handle, new(single.X, single.Y, single.Width, single.Height));
+        WaitFor(() => At(browser.Handle, single), ManageTimeout, "the first window to overlap its neighbour", daemon);
+        WaitFor(() => At(browser.Handle, left) && At(browser.HelperHandle, right), TimeSpan.FromSeconds(5),
+            "both windows to fit their tiles again without input", daemon,
+            () => $"first window: {WindowCommitter.VisibleBounds(browser.Handle)}, wanted {left}");
+        StopRecoveryDaemon(daemon);
+    }
+
     [Fact]
     public void TheStandaloneRestoreCommandRevealsOnlyTheRecordedWindow()
     {

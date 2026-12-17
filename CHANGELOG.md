@@ -91,6 +91,10 @@ schedule and breaking either is a different kind of event:
 
 ### Fixed
 
+- **Restored Firefox windows tile without a click.** When a second window opens,
+  Shubbak now rechecks the tile that shrank to make room for it, even if the first
+  window restored its old width without moving its top-left corner.
+
 - **A clickable icon's hover pill stays inside the bar.** An icon or layout picture
   boxed taller than its row took its pill over the bar's edges and border; the pill
   is now cut to the row, and the picture is drawn whole as before.

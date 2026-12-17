@@ -104,6 +104,31 @@ public sealed class PlacementDriftTests
         Assert.False(PlacementDrift.HasEscaped(narrower, TargetOnDisplay2, Display2));
     }
 
+    [Theory]
+    [InlineData(1910, 2110)] // Left of a horizontal split.
+    [InlineData(3830, 1050)] // Top of a vertical split.
+    public void RestoringTheWholeWorkspaceOverANeighbourOnlyTripsTheBoundedSizeCheck(int width, int height)
+    {
+        Rect restored = new(3845, 40, 3830, 2110);
+        Rect tile = restored with { Width = width, Height = height };
+
+        Assert.True(PlacementDrift.OverflowsTile(restored, tile));
+        Assert.False(PlacementDrift.OverflowsTile(tile, restored));
+        Assert.False(PlacementDrift.HasEscaped(restored, tile, Display2));
+    }
+
+    [Fact]
+    public void TileOverflowIgnoresRoundingAndMissingRectangles()
+    {
+        Rect tile = TargetOnDisplay2;
+        Rect rounded = tile with { Width = tile.Width + PlacementDrift.ToleranceInPixels, Height = tile.Height + 14 };
+
+        Assert.False(PlacementDrift.OverflowsTile(rounded, tile));
+        Assert.True(PlacementDrift.OverflowsTile(rounded with { Width = rounded.Width + 1 }, tile));
+        Assert.False(PlacementDrift.OverflowsTile(rounded with { Height = 0, Width = 3840 }, tile));
+        Assert.False(PlacementDrift.OverflowsTile(tile, Rect.Empty));
+    }
+
     /// <summary>
     /// A long way from its tile, but on the right monitor, still counts.
     /// </summary>

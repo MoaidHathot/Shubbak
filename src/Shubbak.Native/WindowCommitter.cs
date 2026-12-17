@@ -1128,6 +1128,12 @@ public sealed class WindowCommitter
     public static Rect VisibleBounds(nint handle) =>
         ShrinkToVisible(handle, Win32Window.GetBounds(handle));
 
+    /// <summary>The last resting rectangle requested, in visible pixels, or empty if none.</summary>
+    public Rect LastTarget(nint handle)
+    {
+        lock (_lastCommitted) return _lastCommitted.GetValueOrDefault(handle);
+    }
+
     /// <summary>Forgets a window's measured shadow.</summary>
     /// <remarks>
     /// Called when a window is unmanaged, so the table does not grow for the life of
